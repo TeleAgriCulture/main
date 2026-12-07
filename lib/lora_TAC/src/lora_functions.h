@@ -69,6 +69,28 @@ void os_getDevKey(u1_t *buf);
 
 void lora_sendData(void);
 
+// How a kind of value is packed in a LoRa uplink (TTN_JS/ttn_encoder.js).
+enum LoraEncoding : uint8_t
+{
+   LORA_NONE,
+   LORA_TEMPERATURE, // int16 / 100
+   LORA_HUMIDITY,    // uint16 / 100
+   LORA_UINT16,
+   LORA_RAWFLOAT
+};
+// Set on a type byte when the reading's port byte follows it.
+#define LORA_PORT_FLAG 0x80
+LoraEncoding loraEncodingFor(ValueOrder valueOrder);
+
+// The layout uplink (sensor_identity.hpp). Pending: due after this wake's
+// readings; set by the main loop. In flight: queued. Done: sent, so the main
+// loop can remember it. lora_sendLayout() returns false when LMIC did not
+// queue it (another uplink still pending): try again later.
+extern bool loraLayoutPending;
+extern bool loraLayoutInFlight;
+extern bool loraLayoutDone;
+bool lora_sendLayout(const uint8_t *bytes, uint8_t length);
+
 void convertTo_LSB_EUI(String input, uint8_t *output);
 void convertTo_MSB_APPKEY(String input, uint8_t *output);
 

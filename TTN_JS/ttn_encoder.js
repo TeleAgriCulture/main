@@ -1,8 +1,48 @@
+/*
+ * TeleAgriCulture board uplinks for The Things Network (install the same
+ * decoder in every TAC application: tac, tac-us, tac-asia).
+ *
+ * fport 1, readings: per value a type byte (the firmware's ValueOrder), then
+ * the value. If the type byte has 0x80 set, a port byte follows it: another
+ * configured part sends the same kind of value, so the reading is named by
+ * its port (`temp_i76`, `temp_ow1`), exactly as the board names it over
+ * Wi-Fi. Several of one kind on one socket (probes chained on a 1-Wire
+ * socket) are numbered after the first: `temp_ow1`, `temp_ow1_2`. Boards on
+ * older firmware never set 0x80 and decode as before.
+ *
+ * fport 2, layout: 0x4C, then [sensor-id, port] byte pairs saying which part
+ * is on which socket (none: nothing is set up). The kits site reads it from the raw payload, so it
+ * decodes to no readings. Any other fport 2 payload decodes as readings.
+ *
+ * Port byte: 0x08-0x7F an I2C address; 0x80 + (connector << 4 | socket),
+ * connector 0 = ADC, 1 = 1-Wire, 2 = I2C 5V, 3 = extra. See
+ * include/sensor_identity.hpp in the firmware.
+ */
 function decodeUplink(input) {
   let b = input.bytes || [];
   let output = {};
   let count = {};
   let warnings = [];
+
+  if (input.fPort === 2 && b.length > 0 && b[0] === 0x4c) {
+    return { data: {}, warnings: [], errors: [] };
+  }
+
+  // `i76`, `a1`, `ow1`, `i5v`, `x1`, as the firmware's portCode().
+  function portCode(port) {
+    if (port >= 0x08 && port <= 0x7f) {
+      return "i" + ("0" + port.toString(16)).slice(-2);
+    }
+    if (port < 0x80) return null;
+    var number = port & 0x0f;
+    switch ((port >> 4) & 0x07) {
+      case 0: return "a" + number;
+      case 1: return "ow" + number;
+      case 2: return "i5v";
+      case 3: return "x" + number;
+      default: return null;
+    }
+  }
 
   function safeSlice(arr, n) {
     if (arr.length < n) {
@@ -152,8 +192,20 @@ function decodeUplink(input) {
     { data_name: "clear", encoding: "uint16" },
     { data_name: "wind_dir", encoding: "uint16" },
     { data_name: "wind_spd", encoding: "rawfloat" },
-    { data_name: "BPM", encoding: "uint16" }
+    { data_name: "BPM", encoding: "uint16" },
+    { data_name: "acc_x", encoding: "rawfloat" },
+    { data_name: "acc_y", encoding: "rawfloat" },
+    { data_name: "acc_z", encoding: "rawfloat" },
+    { data_name: "flame", encoding: "temp" }
   ];
+
+  // The name a port-suffixed reading starts with: the firmware's keyBase(),
+  // the board's Wi-Fi name, which differs from the name above for some.
+  const portBase = {
+    0: "Battery", 6: "mois", 7: "lux", 8: "ambient", 11: "co2", 19: "ORP",
+    23: "Sound lvl", 24: "Pressure lvl", 25: "UV Int.", 26: "LED",
+    27: "angle", 28: "resist"
+  };
 
   while (b.length > 0) {
     let res = safeSlice(b, 1);
@@ -163,10 +215,26 @@ function decodeUplink(input) {
     b = res[1];
 
     let von = idBytes[0];
+    let port = null;
+
+    if (von & 0x80) {
+      von = von & 0x7f;
+      res = safeSlice(b, 1);
+      if (!res) break;
+      port = res[0][0];
+      b = res[1];
+    }
+
     let vo = valueOrders[von];
 
     if (!vo) {
       warnings.push("Unknown value order: " + von);
+      break;
+    }
+
+    let code = port === null ? null : portCode(port);
+    if (port !== null && code === null) {
+      warnings.push("Unknown port: " + port);
       break;
     }
 
@@ -182,6 +250,19 @@ function decodeUplink(input) {
 
     // Round value to meaningful decimal places
     v = roundToMeaningful(v, vo.data_name);
+
+    if (code !== null) {
+      // Several on one socket (chained probes): temp_ow1, temp_ow1_2, as the board.
+      let key = (portBase[von] || vo.data_name) + "_" + code;
+      if (key in count) {
+        count[key]++;
+        output[key + "_" + count[key]] = v;
+      } else {
+        output[key] = v;
+        count[key] = 1;
+      }
+      continue;
+    }
 
     if (vo.data_name in count) {
       output[vo.data_name + count[vo.data_name]] = v;

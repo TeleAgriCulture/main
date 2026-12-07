@@ -3,7 +3,7 @@
 
 static inline float round2f(float x) { return roundf(x * 100.0f) / 100.0f; }
 
-Sensor::Sensor() : sensor_id(), sensor_name(), con_typ(), returnCount(0), addr_num(0)
+Sensor::Sensor() : sensor_id(), sensor_name(), con_typ(), returnCount(0), addr_num(0), port(0)
 {
   for (int i = 0; i < 8; ++i)
   {
@@ -17,7 +17,7 @@ Sensor::Sensor() : sensor_id(), sensor_name(), con_typ(), returnCount(0), addr_n
 
 Sensor::Sensor(const Sensor &s)
     : sensor_id(s.sensor_id), sensor_name(s.sensor_name), con_typ(s.con_typ),
-      returnCount(s.returnCount), addr_num(s.addr_num)
+      returnCount(s.returnCount), addr_num(s.addr_num), port(s.port)
 {
   for (int i = 0; i < 8; ++i)
   {
@@ -117,6 +117,8 @@ ValueOrder getValueOrderFromString(String str)
     return ACC_Y;
   if (str == "ACC_Z")
     return ACC_Z;
+  if (str == "FLAME")
+    return FLAME_V;
 
   return NOT;
 }
@@ -348,7 +350,7 @@ const char *proto_sensors = R"([
       },
       {
         "value": 5,
-        "valueOrder": "C2H5oHv",
+        "valueOrder": "C2H5OHv",
         "unit": "ppm",
         "data_name": "C2H5OH"
       }
@@ -571,7 +573,7 @@ const char *proto_sensors = R"([
     "measurements": [
       {
         "value": 0.2,
-        "valueOrder": "VOLT",
+        "valueOrder": "FLAME",
         "unit": "V",
         "data_name": "flame"
       }

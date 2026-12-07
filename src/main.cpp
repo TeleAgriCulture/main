@@ -478,7 +478,7 @@ void wifi_sendData(void)
       }
    }
 
-   const size_t capacity = JSON_OBJECT_SIZE(nItems + 1) + keyBytes + nItems * 16 + 64;
+   const size_t capacity = JSON_OBJECT_SIZE(nItems + 2) + keyBytes + nItems * 16 + 64 + layoutJsonCapacity();
    DynamicJsonDocument docMeasures(capacity);
 
    LOGD("build JSON: sensors=%u, items=%u, capacity=%u",
@@ -516,6 +516,10 @@ void wifi_sendData(void)
    getLocalTimeString(timeString, sizeof(timeString));
    if (timeString[0] != '\0')
       docMeasures["time"] = timeString;
+
+   // What is plugged in where, when the site has not got it yet
+   // (sensor_identity.hpp). 0 when not added to this upload.
+   const uint32_t layoutSent = addLayoutIfDue(docMeasures);
 
    if (docMeasures.overflowed())
    {
@@ -571,6 +575,10 @@ void wifi_sendData(void)
 
    https.setTimeout(5000);
 
+   // The site answers `X-Layout: wanted` when it holds no layout for this kit.
+   const char *replyHeaders[] = {"X-Layout"};
+   https.collectHeaders(replyHeaders, 1);
+
    const int httpCode = https.POST((uint8_t *)output.c_str(), output.length());
    if (httpCode <= 0)
    {
@@ -580,6 +588,16 @@ void wifi_sendData(void)
    }
 
    LOGI("HTTP %d", httpCode);
+   if (httpCode >= 200 && httpCode < 300)
+   {
+      if (layoutSent != 0)
+         markLayoutSent(layoutSent);
+      else if (https.header("X-Layout") == "wanted")
+      {
+         LOGI("layout: the site asked for it, sending with the next upload");
+         rtcLayoutWanted = true;
+      }
+   }
    https.end();
 }
 
@@ -1077,6 +1095,11 @@ void updateDisplay()
    }
 }
 
+// The layout uplink waiting to go after this wake's readings (sensor_identity.hpp).
+static uint8_t loraLayoutBytes[1 + 2 * LAYOUT_MAX_ENTRIES];
+static uint8_t loraLayoutLength = 0;
+static uint32_t loraLayoutHash = 0;
+
 void handleLoraLoop()
 {
    os_runloop_once(); // Run the LoRaWAN OS run loop
@@ -1101,6 +1124,22 @@ void handleLoraLoop()
       }
 
       lora_sendData();
+
+      loraLayoutLength = loraLayoutIfDue(loraLayoutBytes, sizeof(loraLayoutBytes), loraLayoutHash);
+      loraLayoutPending = loraLayoutLength > 0;
+   }
+
+   // Once the readings are out, the layout goes as its own uplink on fport 2.
+   // It counts as sent only once LMIC has taken it and reported it complete.
+   if (loraLayoutPending && loraJoined && LMIC_queryTxReady() &&
+       lora_sendLayout(loraLayoutBytes, loraLayoutLength))
+   {
+      loraLayoutPending = false;
+   }
+   if (loraLayoutDone)
+   {
+      markLayoutSent(loraLayoutHash);
+      loraLayoutDone = false;
    }
 
    if (loraJoinFailed && useDisplay)

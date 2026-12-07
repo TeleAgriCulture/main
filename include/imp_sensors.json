@@ -224,7 +224,7 @@
       },
       {
         "value": 5,
-        "valueOrder": "C2H5oHv",
+        "valueOrder": "C2H5OHv",
         "unit": "ppm",
         "data_name": "C2H5OH"
       }
@@ -447,7 +447,7 @@
     "measurements": [
       {
         "value": 0.2,
-        "valueOrder": "VOLT",
+        "valueOrder": "FLAME",
         "unit": "V",
         "data_name": "flame"
       }
@@ -650,7 +650,7 @@
   },
   {
     "sensor-id": 31,
-    "name": "Heart Rate",
+    "name": "Heart BPM",
     "con_typ": "ADC",
     "returnCount": 1,
     "measurements": [
@@ -661,5 +661,66 @@
         "data_name": "BPM"
       }
     ]
+  },
+  {
+    "sensor-id": 32,
+    "name": "LIS331HH",
+    "con_typ": "I2C",
+    "returnCount": 3,
+    "measurements": [
+      {
+        "value": 0.0,
+        "valueOrder": "ACC_X",
+        "unit": "g",
+        "data_name": "acc_x"
+      },
+      {
+        "value": 0.0,
+        "valueOrder": "ACC_Y",
+        "unit": "g",
+        "data_name": "acc_y"
+      },
+      {
+        "value": 0.0,
+        "valueOrder": "ACC_Z",
+        "unit": "g",
+        "data_name": "acc_z"
+      }
+    ],
+    "addr_num": 2,
+    "possible_i2c_add": {
+      "default": "0x18",
+      "alt_1": "0x19"
+    }
+  },
+  {
+    "sensor-id": 33,
+    "name": "SCD4x CO2",
+    "con_typ": "I2C",
+    "returnCount": 3,
+    "measurements": [
+      {
+        "value": 800,
+        "valueOrder": "CO2v",
+        "unit": "ppm",
+        "data_name": "co2"
+      },
+      {
+        "value": 20.3,
+        "valueOrder": "TEMPERATURE",
+        "unit": "°C",
+        "data_name": "temp"
+      },
+      {
+        "value": 56,
+        "valueOrder": "HUMIDITY",
+        "unit": "%",
+        "data_name": "hum"
+      }
+    ],
+    "addr_num": 1,
+    "possible_i2c_add": {
+      "default": "0x62"
+    }
   }
 ]
