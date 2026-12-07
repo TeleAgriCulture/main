@@ -40,8 +40,24 @@ extern RTC_DATA_ATTR band_t RTC_LORAWAN_bands[MAX_BANDS];
 #endif
 
 extern RTC_DATA_ATTR lmic_t RTC_LMIC;
+// ------------------- Join-fail battery protection -------------------
+// In battery mode the board only goes to deep sleep after a successful join.
+// Without a JoinAccept (no gateway in range, weak battery, ...) it would stay
+// awake and keep re-joining until the battery is empty. After
+// LORA_JOIN_MAX_ATTEMPTS join requests without JoinAccept, the board instead
+// deep-sleeps for LORA_JOIN_FAIL_SLEEP_MIN minutes and then tries a fresh join.
+// (EU868: join requests are ~1-2 min apart because of the join duty cycle,
+// so 6 attempts = ~3x SF7 + ~3x SF8 = roughly 8-10 min awake.)
+#ifndef LORA_JOIN_MAX_ATTEMPTS
+#define LORA_JOIN_MAX_ATTEMPTS 6
+#endif
+#ifndef LORA_JOIN_FAIL_SLEEP_MIN
+#define LORA_JOIN_FAIL_SLEEP_MIN 30
+#endif
+
 extern const unsigned TX_INTERVAL;
 extern bool loraJoinFailed;
+extern uint8_t loraJoinAttempts;
 extern bool loraDataTransmitted;
 
 // Probe the LoRa SPI bus for an SX127x radio (reads RegVersion, expects 0x12).

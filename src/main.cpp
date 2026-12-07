@@ -25,7 +25,7 @@
  *
 
 
-/*********************************** VERSION 1.93 ****************************
+/*********************************** VERSION 1.97 ****************************
 /*
  *
  * board credentials are in /include/board_credentials.h  (BoardID, API_KEY and LORA credentials)
@@ -84,6 +84,12 @@
 
 #define DEBUG_PRINT false // full debug print
 #define DOUBLERESETDETECTOR_DEBUG true
+
+// Battery mode: after a brownout reset (battery could not deliver the current
+// peak of LoRa TX / WiFi) sleep this long before powering the radios again.
+#ifndef BROWNOUT_SLEEP_MIN
+#define BROWNOUT_SLEEP_MIN 60
+#endif
 volatile bool configPortal_run = false;
 
 // WiFi AP SSIDs and hostname (unique per board)
@@ -109,6 +115,9 @@ void setupOSCIfNeeded();
 void updateTimeHandle();
 void handleButtonPresses();
 void updateDisplay();
+
+void enterDeepSleep(uint64_t sleep_us);
+const char *resetReasonStr(esp_reset_reason_t reason);
 
 void handleLoraLoop();
 void handleWiFiLoop();
@@ -158,6 +167,22 @@ void setup()
 
    initDisplayIfNeeded();
    handleWakeupDisplay();
+
+   // Reset reason helps to tell a brownout (weak battery) from a crash
+   const esp_reset_reason_t resetReason = esp_reset_reason();
+   Serial.printf("Reset reason: %s\n", resetReasonStr(resetReason));
+
+   // Battery protection: a brownout means the battery is too weak for the
+   // radio current peaks. Starting LoRa/WiFi again right away would only end
+   // in the next brownout (reset loop that drains the battery completely).
+   // Sleep first so the solar panel can recharge the battery.
+   if (useBattery && resetReason == ESP_RST_BROWNOUT)
+   {
+      Serial.printf("Brownout in battery mode -> deep sleep for %u min before next try\n",
+                    (unsigned)BROWNOUT_SLEEP_MIN);
+      drd->stop(); // otherwise the reset flag would look like a double reset later
+      enterDeepSleep((uint64_t)BROWNOUT_SLEEP_MIN * uS_TO_MIN_FACTOR);
+   }
 
    // Start the task to monitor the config button. Runs now in its own task, since there have been some issues with it
    xTaskCreatePinnedToCore(
@@ -290,7 +315,7 @@ void loop()
    if (upload == "WIFI" && !configPortal_run)
       handleWiFiLoop();
 
-   if (saveDataSDCard && !configPortal_run)
+   if (saveDataSDCard && !configPortal_run && tft)
       tft->drawRGBBitmap(145, 2, sdcard_icon, 14, 19);
 
    if (useSDCard && !configPortal_run)
@@ -924,10 +949,13 @@ void updateTimeHandle()
    if (now - previousMillis_long >= interval2) // turn off TFT after 5 min
    {
       backlight_pwm = 0;
-      tft->fillScreen(ST7735_BLACK);
       previousMillis_long = now;
       displayRefresh = true;
-      tft->enableSleep(true);
+      if (tft) // tft is nullptr when the display is not in use
+      {
+         tft->fillScreen(ST7735_BLACK);
+         tft->enableSleep(true);
+      }
    }
 }
 
@@ -1083,8 +1111,12 @@ void handleLoraLoop()
 
    if (loraJoinFailed && useBattery)
    {
-      Serial.println("NO Gateway found, restarting...");
-      ESP.restart();
+      // No JoinAccept after LORA_JOIN_MAX_ATTEMPTS: don't stay awake re-joining
+      // (drains the battery). Sleep and start a fresh join after wake-up
+      // (loraJoined is still false, so setupLoRaIfNeeded() does LMIC_reset()).
+      Serial.printf("NO Gateway found (%u join attempts) -> deep sleep for %u min, then retry\n",
+                    loraJoinAttempts, (unsigned)LORA_JOIN_FAIL_SLEEP_MIN);
+      enterDeepSleep((uint64_t)LORA_JOIN_FAIL_SLEEP_MIN * uS_TO_MIN_FACTOR);
    }
 
    const bool timeCriticalJobs = os_queryTimeCriticalJobs(ms2osticksRound((TX_INTERVAL * 1000)));
@@ -1100,7 +1132,7 @@ void handleLoraLoop()
          delay(200);
 
          esp_sleep_enable_ext1_wakeup(BUTTON_PIN_BITMASK, ESP_EXT1_WAKEUP_ALL_LOW);
-         int time_interval = upload_interval * uS_TO_MIN_FACTOR;
+         uint64_t time_interval = (uint64_t)upload_interval * uS_TO_MIN_FACTOR; // 64 bit: 60 min = 3.6e9 us overflows int
          esp_sleep_enable_timer_wakeup(time_interval);
 
          // Stop all events
@@ -1109,9 +1141,12 @@ void handleLoraLoop()
          // Stop I2C
          Wire.end();
 
-         tft->fillScreen(ST7735_BLACK);
+         if (tft) // tft is nullptr when the display is not in use
+         {
+            tft->fillScreen(ST7735_BLACK);
+            tft->enableSleep(true);
+         }
          analogWrite(TFT_BL, 0); // turn TFT Backlight off
-         tft->enableSleep(true);
          delay(100);
 
          // Stop SPI
@@ -1152,6 +1187,75 @@ void handleLoraLoop()
    }
 }
 
+// Deep sleep for the battery-protection paths (LoRa join failed, brownout).
+// Same power-down as the regular sleep paths: switched 3V3/5V rails (sensors,
+// LoRa module) and TFT backlight are held low, the button wake-up stays armed.
+// No LoRa session is saved here — there is none, the next wake-up joins fresh.
+void enterDeepSleep(uint64_t sleep_us)
+{
+   esp_sleep_enable_ext1_wakeup(BUTTON_PIN_BITMASK, ESP_EXT1_WAKEUP_ALL_LOW);
+   esp_sleep_enable_timer_wakeup(sleep_us);
+
+   // Stop all events
+   blinker.detach();
+
+   // Stop I2C
+   Wire.end();
+
+   if (tft) // tft is only created when the display is in use
+   {
+      tft->fillScreen(ST7735_BLACK);
+      tft->enableSleep(true);
+   }
+   analogWrite(TFT_BL, 0); // turn TFT Backlight off
+   delay(100);
+
+   // Stop SPI
+   spi_bus_free(SPI2_HOST);
+
+   // Reset Pins
+   gpio_reset_pin((gpio_num_t)SW_3V3);
+   gpio_reset_pin((gpio_num_t)SW_5V);
+   gpio_reset_pin((gpio_num_t)TFT_BL);
+
+   pinMode(SW_3V3, OUTPUT);
+   digitalWrite(SW_3V3, LOW);
+   pinMode(SW_5V, OUTPUT);
+   digitalWrite(SW_5V, LOW);
+   pinMode(TFT_BL, OUTPUT);
+   digitalWrite(TFT_BL, LOW);
+
+   gpio_hold_en((gpio_num_t)SW_3V3);
+   gpio_hold_en((gpio_num_t)SW_5V);
+   gpio_hold_en((gpio_num_t)TFT_BL);
+
+   gpio_deep_sleep_hold_en();
+
+   Serial.printf("Setup ESP32 to sleep for %llu minutes\n", sleep_us / uS_TO_MIN_FACTOR);
+   Serial.flush();
+   delay(100);
+
+   esp_deep_sleep_start(); // Enter deep sleep mode
+}
+
+const char *resetReasonStr(esp_reset_reason_t reason)
+{
+   switch (reason)
+   {
+   case ESP_RST_POWERON:   return "POWERON (power-on)";
+   case ESP_RST_EXT:       return "EXT (external pin)";
+   case ESP_RST_SW:        return "SW (software restart)";
+   case ESP_RST_PANIC:     return "PANIC (crash / exception)";
+   case ESP_RST_INT_WDT:   return "INT_WDT (interrupt watchdog)";
+   case ESP_RST_TASK_WDT:  return "TASK_WDT (task watchdog)";
+   case ESP_RST_WDT:       return "WDT (other watchdog)";
+   case ESP_RST_DEEPSLEEP: return "DEEPSLEEP (wake from deep sleep)";
+   case ESP_RST_BROWNOUT:  return "BROWNOUT (supply voltage too low)";
+   case ESP_RST_SDIO:      return "SDIO";
+   default:                return "UNKNOWN";
+   }
+}
+
 void handleWiFiLoop()
 {
    if (sendDataWifi)
@@ -1185,7 +1289,7 @@ void handleWiFiLoop()
          }
          else
          {
-            int time_interval = upload_interval * uS_TO_MIN_FACTOR;
+            uint64_t time_interval = (uint64_t)upload_interval * uS_TO_MIN_FACTOR; // 64 bit: 60 min = 3.6e9 us overflows int
             esp_sleep_enable_timer_wakeup(time_interval);
             Serial.print("Setup ESP32 to sleep for ");
             Serial.print(upload_interval);
@@ -1198,9 +1302,12 @@ void handleWiFiLoop()
          // Stop I2C
          Wire.end();
 
-         tft->fillScreen(ST7735_BLACK);
+         if (tft) // tft is nullptr when the display is not in use
+         {
+            tft->fillScreen(ST7735_BLACK);
+            tft->enableSleep(true);
+         }
          analogWrite(TFT_BL, 0); // turn TFT Backlight off
-         tft->enableSleep(true);
 
          // Stop SPI
          spi_bus_free(SPI2_HOST);
@@ -1271,7 +1378,7 @@ void handleSDLoop()
       }
       else
       {
-         int time_interval = upload_interval * uS_TO_MIN_FACTOR;
+         uint64_t time_interval = (uint64_t)upload_interval * uS_TO_MIN_FACTOR; // 64 bit: 60 min = 3.6e9 us overflows int
          esp_sleep_enable_timer_wakeup(time_interval);
          Serial.print("Setup ESP32 to sleep for ");
          Serial.print(upload_interval);
@@ -1284,9 +1391,12 @@ void handleSDLoop()
       // Stop I2C
       Wire.end();
 
-      tft->fillScreen(ST7735_BLACK);
+      if (tft) // tft is nullptr when the display is not in use
+      {
+         tft->fillScreen(ST7735_BLACK);
+         tft->enableSleep(true);
+      }
       analogWrite(TFT_BL, 0); // turn TFT Backlight off
-      tft->enableSleep(true);
 
       // Stop SPI
       spi_bus_free(SPI2_HOST);

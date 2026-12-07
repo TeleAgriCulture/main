@@ -9,6 +9,7 @@
 
 const unsigned TX_INTERVAL = 30U;
 bool loraJoinFailed = false;
+uint8_t loraJoinAttempts = 0; // join requests without JoinAccept since boot
 bool loraDataTransmitted = false;
 
 // Probe the LoRa SPI bus for an SX127x radio before LMIC is initialized.
@@ -517,6 +518,7 @@ void onEvent(ev_t ev)
 
       loraJoined = true;
       loraJoinFailed = false;
+      loraJoinAttempts = 0;
       displayRefresh = true;
 
       saveLORA_State();
@@ -548,7 +550,10 @@ void onEvent(ev_t ev)
       loraJoinFailed = true;
       // upload="WIFI"; // Fallback WIFI
       // save_Config();
-      ESP.restart();
+      // Battery mode: the main loop (handleLoraLoop) puts the board into deep
+      // sleep instead. Mains powered: restart and keep trying as before.
+      if (!useBattery)
+         ESP.restart();
       break;
    case EV_REJOIN_FAILED:
       Serial.println(F("EV_REJOIN_FAILED"));
@@ -604,7 +609,14 @@ void onEvent(ev_t ev)
       /* do not print anything -- it wrecks timing */
       break;
    case EV_JOIN_TXCOMPLETE:
-      Serial.println(F("EV_JOIN_TXCOMPLETE: no JoinAccept"));
+      loraJoinAttempts++;
+      Serial.printf("EV_JOIN_TXCOMPLETE: no JoinAccept (attempt %u", loraJoinAttempts);
+      if (useBattery)
+         Serial.printf("/%u", LORA_JOIN_MAX_ATTEMPTS);
+      Serial.println(")");
+      // Battery mode: give up for now, handleLoraLoop() sends the board to sleep
+      if (useBattery && loraJoinAttempts >= LORA_JOIN_MAX_ATTEMPTS)
+         loraJoinFailed = true;
       break;
    default:
       Serial.print(F("Unknown event: "));

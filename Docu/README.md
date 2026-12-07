@@ -87,6 +87,11 @@ The global vector `sensorVector` is used to store connected sensor data. Each el
 
 In the main loop, the program reads sensor data, updates the display UI and sends data to the server at regular intervals. The board can also enter deep sleep mode to conserve power.
 
+Battery protection (battery mode only):
+- **LoRa join fails:** after `LORA_JOIN_MAX_ATTEMPTS` (default 6) join requests without a JoinAccept, the board deep-sleeps for `LORA_JOIN_FAIL_SLEEP_MIN` (default 30 min) and then starts a fresh join, instead of staying awake and re-joining until the battery is empty. Mains-powered boards keep joining as before.
+- **Brownout reset:** if the board was reset by a brownout (battery too weak for the LoRa/WiFi current peaks), it deep-sleeps for `BROWNOUT_SLEEP_MIN` (default 60 min) right after boot, so the solar panel can recharge the battery.
+- The reset reason (e.g. `BROWNOUT`, `PANIC`, `POWERON`) is printed to the serial monitor on every boot.
+
 Global vector to store connected Sensor data:
 `std::vector<Sensor> sensorVector;`
  
