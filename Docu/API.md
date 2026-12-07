@@ -166,7 +166,8 @@ member of it.
 | Field | What it is |
 | --- | --- |
 | `name` | The sensor's key: the name its readings arrive under, and the `[SENSOR_NAME]` in the URLs below. Use it to identify a sensor. |
-| `label` | What the kit page calls it, such as `Air temperature` or `Air temperature · Inside`. For display only: it changes when the owner edits the sensor. |
+| `label` | What the kit page calls it, such as `Air temperature`, `CO` or `Air temperature · Inside`. Gases use their formula and water-quality readings their usual abbreviation. For display only: it changes when the owner edits the sensor. |
+| `full_label` | The same with the reading's full name, such as `Carbon monoxide (CO)`. Equal to `label` for readings without a short form. |
 | `quantity` | What it measures, as a fixed word from the list below. `null` for a sensor the app does not recognise. |
 | `medium` | Where the reading is taken: `air`, `soil`, `water` or `board` (the kit itself, such as its battery). `null` when the owner has not said. |
 | `place` | The owner's own words for where it is, used to tell two of a kind apart. Often `null`. |
