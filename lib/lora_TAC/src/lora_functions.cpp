@@ -103,8 +103,9 @@ void lora_sendData(void)
    // https://github.com/thesolarnomad/lora-serialization
    // Decoded by TTN_JS/ttn_encoder.js: per value a type byte (its ValueOrder),
    // then the value. When another configured part sends the same kind of
-   // value (Measurement::withPort), the type byte has 0x80 set and the
-   // reading's port byte follows it (sensor_identity.hpp).
+   // value (Measurement::repeated), the type byte has 0x80 set and the
+   // value's index follows it, so the decoder names it as the board does
+   // (`temp1`) even when another part failed this cycle (sensor_identity.hpp).
 
    LoraMessage message;
 
@@ -121,11 +122,11 @@ void lora_sendData(void)
             continue;
 
          const uint8_t type = static_cast<uint8_t>(measurement.valueOrder);
-         const bool withPort = measurement.withPort && sensor.port != 0;
+         const bool withIndex = measurement.repeated;
 
-         message.addUint8(withPort ? (type | LORA_PORT_FLAG) : type);
-         if (withPort)
-            message.addUint8(sensor.port);
+         message.addUint8(withIndex ? (type | LORA_INDEX_FLAG) : type);
+         if (withIndex)
+            message.addUint8(measurement.index);
 
          const double value = measurement.value;
          switch (encoding)
@@ -147,7 +148,7 @@ void lora_sendData(void)
          }
 
          Serial.printf("%s: #%u%s Value: %.2f\n", measurement.data_name.c_str(),
-                       (unsigned)type, withPort ? " (port)" : "", value);
+                       (unsigned)type, withIndex ? " (indexed)" : "", value);
       }
    }
 

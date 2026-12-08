@@ -177,9 +177,10 @@ member of it.
 
 To find, say, a kit's soil temperature in a script, select the sensor by
 `quantity` and `medium` rather than by `label`. A kit can have two sensors of
-the same kind: older board firmware names them `temp` and `temp1` in the order
-it reads them, which is not a stable way to tell them apart. Newer firmware
-names them by socket (`temp_i76`, `temp_ow1`), and `place` says which is which.
+the same kind, named `temp` and `temp1`. Older board firmware numbered them in
+the order they arrived, so the numbers could swap when one failed to read;
+newer firmware numbers them by socket, so they stay put. Either way, `place`
+says which is which.
 
 `quantity` is one of: `temperature`, `humidity`, `pressure`, `altitude`,
 `moisture`, `water_level`, `water_pressure`, `illuminance`, `ambient_light`,
@@ -306,7 +307,7 @@ Each entry needs `key` and a `quantity` from the [list above](#sensor-fields).
 starts or its sensors change, not with every reading. When the app holds no
 layout for the kit, it adds the header `X-Layout: wanted` to its `204` reply.
 The TeleAgriCulture board sends its layout in a compact form of its own,
-described in the firmware's [README](../README.md#ports-and-keys).
+described in the firmware's [README](../README.md#keys-and-sockets).
 
 | Status | Meaning |
 | --- | --- |

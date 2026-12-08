@@ -40,9 +40,12 @@ public:
   ValueOrder valueOrder;
   String unit;
   String data_name;
-  // True when data_name carries the port (`temp_i76`): another configured
-  // part sends the same kind of value. LoRa then sends the port byte too.
-  bool withPort = false;
+  // Its number among the values of its kind (0 for the first): `temp1` is
+  // index 1. Set by applyStableNames (sensor_identity.hpp).
+  uint8_t index = 0;
+  // Another configured part sends the same kind of value: LoRa then sends
+  // the index after the type byte, so the decoder names it the same way.
+  bool repeated = false;
 };
 
 class Sensor {

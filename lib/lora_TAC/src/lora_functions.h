@@ -78,8 +78,8 @@ enum LoraEncoding : uint8_t
    LORA_UINT16,
    LORA_RAWFLOAT
 };
-// Set on a type byte when the reading's port byte follows it.
-#define LORA_PORT_FLAG 0x80
+// Set on a type byte when the value's index byte follows it.
+#define LORA_INDEX_FLAG 0x80
 LoraEncoding loraEncodingFor(ValueOrder valueOrder);
 
 // The layout uplink (sensor_identity.hpp). Pending: due after this wake's

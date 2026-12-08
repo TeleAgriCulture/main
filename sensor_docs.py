@@ -190,8 +190,8 @@ def readme_block(parts):
         "Generated from `proto_sensors` in `lib/init_TAC/src/def_Sensors.cpp` by",
         "`sensor_docs.py`. **sensor-id** is the number the board uses in its layout",
         "message; **Sends** lists each reading's key, what it is, and its unit. Where",
-        "two configured parts send the same kind of reading, its key carries the",
-        "port: see [Ports and keys](#ports-and-keys).",
+        "two configured parts send the same kind of reading, the repeats are",
+        "numbered (`temp`, `temp1`): see [Keys and sockets](#keys-and-sockets).",
     ]
 
     for con_typ, title, where in CONNECTORS:

@@ -5,24 +5,18 @@
  * plugged in where.
  *
  * NAMES
- *   A value keeps its usual name (`temp`, `hum`) unless another configured
- *   part sends the same kind of value. Then every one of that kind carries
- *   its port: `temp_i76` (I2C address 0x76), `temp_ow1` (1-Wire socket 1).
- *   The old rule numbered repeats in read order (`temp`, `temp1`), so a part
- *   that failed one cycle shifted the others onto its name.
- *
- *   Whether a value repeats is decided from the CONFIGURED sockets, never
- *   from what was read this cycle, so a failed read cannot rename the rest.
- *
- *   Several readings of one kind from one socket (DS18B20 probes chained on
- *   one 1-Wire socket) are numbered in read order after the first: `temp`,
- *   `temp1`, `temp2` as before, or `temp_ow1`, `temp_ow1_2` with a port.
+ *   Today's keys, made stable. A value keeps its usual name (`temp`, `hum`);
+ *   when more than one configured part sends the same kind, the repeats are
+ *   numbered as the firmware always has: `temp`, `temp1`, `temp2`, in read
+ *   order (battery, I2C, 1-Wire, analog, I2C 5V, extra). The numbers now
+ *   come from the CONFIGURED sockets, not from what read this cycle, so a
+ *   part that fails one cycle no longer moves the others onto its name.
  *
  * PORT BYTE (shared with the kits site, KitLayoutParser::port)
  *   0x08-0x7F  an address on the I2C bus (Level sits at 0x78)
  *   0x80 + (connector << 4 | socket number, 1-based)
  *              connector 0 = ADC, 1 = ONE_WIRE, 2 = I2C_5V, 3 = EXTRA
- *   In names:  i76, a1, ow1, i5v, x1 (TTN_JS/ttn_encoder.js uses the same)
+ *   Used in the layout only: keys never carry it.
  *
  * LAYOUT
  *   One [sensor-id, port] pair per configured part; sensor-id is the
@@ -101,86 +95,6 @@ static void pushReading(Sensor &sensor)
     sensorVector.push_back(sensor);
 }
 
-// `i76`, `a1`, `ow1`, `i5v`, `x1`; empty for no port.
-static String portCode(uint8_t port)
-{
-    if (port == 0)
-        return "";
-
-    if (port < 0x80)
-    {
-        char hex[4];
-        snprintf(hex, sizeof(hex), "%02x", port);
-        return String("i") + hex;
-    }
-
-    const int number = port & 0x0f;
-    switch ((port >> 4) & 0x07)
-    {
-    case PORT_ADC:
-        return "a" + String(number);
-    case PORT_ONE_WIRE:
-        return "ow" + String(number);
-    case PORT_I2C_5V:
-        return "i5v";
-    case PORT_EXTRA:
-        return "x" + String(number);
-    default:
-        return "";
-    }
-}
-
-// One name per kind of value for port-suffixed keys, so a key is the same
-// whichever part sent it and whether it came over Wi-Fi or LoRa (the TTN
-// decoder has the same table). Mostly the parts' own data_name.
-static const char *keyBase(ValueOrder valueOrder)
-{
-    switch (valueOrder)
-    {
-    case VOLT: return "Battery";
-    case TEMP: return "temp";
-    case HUMIDITY: return "hum";
-    case PRESSURE: return "press";
-    case DISTANCE: return "height";
-    case TDSv: return "TDS";
-    case MOIS: return "mois";
-    case LUX: return "lux";
-    case AMBIENT: return "ambient";
-    case H2v: return "H2";
-    case COv: return "CO";
-    case CO2v: return "co2";
-    case NO2v: return "NO2";
-    case NH3v: return "NH3";
-    case C4H10v: return "C4H10";
-    case C3H8v: return "C3H8";
-    case CH4v: return "CH4";
-    case C2H5OHv: return "C2H5OH";
-    case ALTITUDE: return "alt";
-    case MV: return "ORP";
-    case MGL: return "DO";
-    case MSCM: return "EC";
-    case PH: return "PH";
-    case DBA: return "Sound lvl";
-    case DEPTH: return "Pressure lvl";
-    case UV_I: return "UV Int.";
-    case RGB: return "LED";
-    case ANGLE: return "angle";
-    case KOHM: return "resist";
-    case RED_v: return "red";
-    case GREEN_v: return "green";
-    case BLUE_v: return "blue";
-    case CLEAR_v: return "clear";
-    case DIRECTION: return "wind_dir";
-    case SPEED: return "wind_spd";
-    case BPM: return "BPM";
-    case ACC_X: return "acc_x";
-    case ACC_Y: return "acc_y";
-    case ACC_Z: return "acc_z";
-    case FLAME_V: return "flame";
-    default: return nullptr;
-    }
-}
-
 // Every configured part with its port, in socket-table order.
 static size_t configuredLayout(LayoutEntry out[LAYOUT_MAX_ENTRIES])
 {
@@ -220,66 +134,141 @@ static uint32_t layoutHash(const LayoutEntry entries[], size_t n)
     return hash;
 }
 
-// The kinds of value two or more configured parts send.
-static void repeatedValueOrders(bool repeated[FLAME_V + 1])
+// The sockets in the order the board reads them (readSensors): I2C, 1-Wire,
+// analog, I2C 5V, extra. The battery, with no socket, is read before all of
+// them. Names are numbered in this order, as the old firmware did.
+static size_t socketsInReadOrder(LayoutEntry out[LAYOUT_MAX_ENTRIES])
 {
-    uint8_t count[FLAME_V + 1] = {0};
-    LayoutEntry entries[LAYOUT_MAX_ENTRIES];
-    const size_t n = configuredLayout(entries);
+    size_t n = 0;
 
-    for (size_t e = 0; e < n; e++)
+    for (int j = 0; j < I2C_NUM; j++)
     {
-        const Sensor &part = allSensors[entries[e].id - 1];
-        for (int m = 0; m < part.returnCount && m < MEASURMENT_NUM; m++)
-        {
-            const int valueOrder = part.measurements[m].valueOrder;
-            if (valueOrder >= 0 && valueOrder <= FLAME_V && count[valueOrder] < 255)
-                count[valueOrder]++;
-        }
+        const uint8_t address = i2cAddressOf(I2C_con_table[j]);
+        if (address != 0)
+            out[n++] = {(uint8_t)(I2C_con_table[j].sensorIndex + 1), address};
     }
+    for (int i = 0; i < ONEWIRE_NUM; i++)
+        if (OneWire_con_table[i] >= 0)
+            out[n++] = {(uint8_t)(OneWire_con_table[i] + 1), socketPort(PORT_ONE_WIRE, i + 1)};
+    for (int i = 0; i < ADC_NUM; i++)
+        if (ADC_con_table[i] >= 0)
+            out[n++] = {(uint8_t)(ADC_con_table[i] + 1), socketPort(PORT_ADC, i + 1)};
+    for (int i = 0; i < I2C_5V_NUM; i++)
+        if (I2C_5V_con_table[i].sensorIndex >= 0)
+            out[n++] = {(uint8_t)(I2C_5V_con_table[i].sensorIndex + 1), socketPort(PORT_I2C_5V, i + 1)};
+    for (int i = 0; i < EXTRA_NUM; i++)
+        if (EXTRA_con_table[i] >= 0)
+            out[n++] = {(uint8_t)(EXTRA_con_table[i] + 1), socketPort(PORT_EXTRA, i + 1)};
 
-    for (int v = 0; v <= FLAME_V; v++)
-        repeated[v] = count[v] > 1;
+    return n;
 }
 
-// Replaces the read-order numbering: a repeated kind of value carries its
-// port. Readings that still share a name (several probes on one socket) are
-// numbered after the first, in read order.
-void applyPortNames(std::vector<Sensor> &readings)
+// The kind a reading is counted as. Flame was sent as VOLT before it had a
+// kind of its own; it counts as itself now (see the README).
+static int nameKind(const Measurement &measurement)
 {
-    bool repeated[FLAME_V + 1];
-    repeatedValueOrders(repeated);
-    std::vector<String> seen;
+    const int kind = measurement.valueOrder;
+    return (kind >= 0 && kind <= FLAME_V) ? kind : -1;
+}
+
+// How many readings this cycle came from `port`, at least 1: a 1-Wire
+// socket can carry several chained DS18B20 probes.
+static int readingsFrom(const std::vector<Sensor> &readings, uint8_t port)
+{
+    int n = 0;
+    for (const Sensor &sensor : readings)
+        if (sensor.port == port)
+            n++;
+    return n > 0 ? n : 1;
+}
+
+/*
+ * Names repeats exactly as the old firmware did (`temp`, `temp1`, `temp2`:
+ * the n-th value of a kind, counted in read order, gets n - 1 appended), but
+ * counts over the CONFIGURED sockets rather than over the readings that
+ * arrived. A part that fails one cycle keeps its number for when it returns,
+ * and the others keep theirs: before, they moved up onto its name.
+ *
+ * A board whose parts all read sends exactly the keys it always has.
+ * Measurement::index is the number (0 for the first of a kind), and
+ * Measurement::repeated says whether another value of its kind is
+ * configured, for LoRa.
+ */
+void applyStableNames(std::vector<Sensor> &readings)
+{
+    LayoutEntry sockets[LAYOUT_MAX_ENTRIES];
+    const size_t nSockets = socketsInReadOrder(sockets);
+
+    // count[kind]: values of that kind before the socket being numbered.
+    int count[FLAME_V + 1] = {0};
+    int before[LAYOUT_MAX_ENTRIES][FLAME_V + 1];
+
+    // The battery comes first, as it is read first.
+    for (const Sensor &sensor : readings)
+        if (sensor.port == 0)
+            for (int m = 0; m < sensor.returnCount && m < MEASURMENT_NUM; m++)
+                if (nameKind(sensor.measurements[m]) >= 0)
+                    count[nameKind(sensor.measurements[m])]++;
+
+    for (size_t s = 0; s < nSockets; s++)
+    {
+        memcpy(before[s], count, sizeof(count));
+        const Sensor &part = allSensors[sockets[s].id - 1];
+        // Each reading from this socket (chained probes) counts its values.
+        const int copies = readingsFrom(readings, sockets[s].port);
+        for (int c = 0; c < copies; c++)
+            for (int m = 0; m < part.returnCount && m < MEASURMENT_NUM; m++)
+                if (nameKind(part.measurements[m]) >= 0)
+                    count[nameKind(part.measurements[m])]++;
+    }
+
+    // count[] now holds each kind's total: more than one means repeated.
+    int seenBattery[FLAME_V + 1] = {0};
+    int seenOnPort[LAYOUT_MAX_ENTRIES] = {0};
 
     for (Sensor &sensor : readings)
     {
+        int s = -1;
+        for (size_t i = 0; i < nSockets; i++)
+            if (sensor.port != 0 && sockets[i].port == sensor.port)
+                s = (int)i;
+
+        // The how-many-th reading from this socket (chained probes).
+        const int copy = s >= 0 ? seenOnPort[s]++ : 0;
+
         for (int m = 0; m < sensor.returnCount && m < MEASURMENT_NUM; m++)
         {
             Measurement &measurement = sensor.measurements[m];
-            const int valueOrder = measurement.valueOrder;
-            const char *base = (valueOrder >= 0 && valueOrder <= FLAME_V)
-                                   ? keyBase((ValueOrder)valueOrder)
-                                   : nullptr;
+            const int kind = nameKind(measurement);
+            measurement.index = 0;
+            measurement.repeated = false;
+            if (kind < 0)
+                continue;
 
-            measurement.withPort = false;
-            if (base && repeated[valueOrder] && sensor.port != 0)
+            int index;
+            if (s >= 0)
             {
-                measurement.data_name = String(base) + "_" + portCode(sensor.port);
-                measurement.withPort = true;
+                // Values of this kind before this socket, then those of the
+                // earlier readings from it, then the earlier slots of this one.
+                int earlierSlots = 0;
+                for (int k = 0; k < m; k++)
+                    if (nameKind(sensor.measurements[k]) == kind)
+                        earlierSlots++;
+                int perCopy = 0;
+                for (int k = 0; k < sensor.returnCount && k < MEASURMENT_NUM; k++)
+                    if (nameKind(sensor.measurements[k]) == kind)
+                        perCopy++;
+                index = before[s][kind] + copy * perCopy + earlierSlots;
+            }
+            else
+            {
+                index = seenBattery[kind]++;
             }
 
-            const String name = measurement.data_name;
-            int before = 0;
-            for (const String &other : seen)
-                if (other == name)
-                    before++;
-            seen.push_back(name);
-
-            // Same numbering as the TTN decoder: temp, temp1 / temp_ow1, temp_ow1_2.
-            if (before > 0)
-                measurement.data_name = measurement.withPort
-                                            ? name + "_" + String(before + 1)
-                                            : name + String(before);
+            measurement.index = (uint8_t)min(index, 255);
+            measurement.repeated = count[kind] > 1;
+            if (index > 0)
+                measurement.data_name += String(index);
         }
     }
 }

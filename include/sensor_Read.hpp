@@ -197,7 +197,7 @@ void sensorRead()
     digitalWrite(SW_5V, LOW);
     digitalWrite(LED, LOW);
 
-    applyPortNames(sensorVector); // a kind of value two parts send carries its port: temp_i76, temp_ow1 (sensor_identity.hpp)
+    applyStableNames(sensorVector); // temp, temp1 ... from the configured sockets, not from what read (sensor_identity.hpp)
     newSensorDataAvailable=true; // sets Data flag
     LOGI("=== Sensor Read done: %d sensor(s) ===", (int)sensorVector.size());
 }

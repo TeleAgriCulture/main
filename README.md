@@ -336,8 +336,8 @@ the online [Docu Page](Docu).
 Generated from `proto_sensors` in `lib/init_TAC/src/def_Sensors.cpp` by
 `sensor_docs.py`. **sensor-id** is the number the board uses in its layout
 message; **Sends** lists each reading's key, what it is, and its unit. Where
-two configured parts send the same kind of reading, its key carries the
-port: see [Ports and keys](#ports-and-keys).
+two configured parts send the same kind of reading, the repeats are
+numbered (`temp`, `temp1`): see [Keys and sockets](#keys-and-sockets).
 
 ### I2C
 
@@ -409,23 +409,19 @@ Plugs into the board itself or an extra pin.
 
 <!-- sensors:end -->
 
-### Ports and keys
+### Keys and sockets
 
-A reading is sent under its key (`temp`, `hum`). When two configured parts send the
-same kind of reading, every one of that kind carries its port instead, so each
-keeps its own name whatever else is plugged in or fails to read:
+A reading is sent under its key (`temp`, `hum`). When more than one configured part sends
+the same kind of reading, the repeats are numbered in the order the board reads its sockets
+(battery, I2C, 1-Wire, analog, I2C 5V, extra): `temp`, `temp1`, `temp2`. Several DS18B20
+probes chained on one 1-Wire socket are numbered the same way, one after the other.
 
-| Port | Key suffix | Example |
-|---|---|---|
-| I2C address 0x76 | `_i76` | `temp_i76` |
-| Analog socket 1–3 | `_a1` … `_a3` | `mois_a2` |
-| 1-Wire socket 1–3 | `_ow1` … `_ow3` | `temp_ow1` |
-| I2C 5V socket | `_i5v` | `CO_i5v` |
-| Extra socket 1–2 | `_x1`, `_x2` | |
-
-Several readings of one kind from one socket, such as DS18B20 probes chained on one
-1-Wire socket, are numbered after the first in read order: `temp`, `temp1`, `temp2`, or
-`temp_ow1`, `temp_ow1_2` when the kind carries its port.
+The numbers come from the configured sockets, not from what read this cycle. A part that
+fails to read leaves its key out of that upload, and every other part keeps its key. (Older
+firmware numbered whatever arrived, so the parts after a failed one moved onto its key.) A
+board whose parts all read sends the same keys as older firmware. The one change: the DFR
+flame sensor is sent as `flame`, its own kind, where older firmware counted it with the
+battery voltage.
 
 The board also tells the kits site which part is on which socket: a **layout** of
 `[sensor-id, port]` pairs. Over Wi-Fi it is a `_layout` field in an upload, sent after a
@@ -434,14 +430,17 @@ power-on, after the sockets change, or when the site answers an upload with
 after the sockets change, and once a day. A board with nothing set up sends an empty
 layout, so the site does not keep the old one.
 
-The port is one byte: `0x08`–`0x7F` is an I2C address, and `0x80 + (connector << 4 | socket)`
-is a numbered socket, with connector 0 = analog, 1 = 1-Wire, 2 = I2C 5V, 3 = extra.
+In the layout, a socket is one byte: `0x08`–`0x7F` is an I2C address, and
+`0x80 + (connector << 4 | socket)` is a numbered socket, with connector 0 = analog,
+1 = 1-Wire, 2 = I2C 5V, 3 = extra.
 
 **LoRa payload** (decoded by [`TTN_JS/ttn_encoder.js`](TTN_JS/ttn_encoder.js), which every
 TAC application on The Things Network needs):
 
-- fport 1, readings: per value a type byte, then the value. A type byte with `0x80` set is
-  followed by the reading's port byte.
+- fport 1, readings: per value a type byte, then the value. When the kind repeats, the type
+  byte has `0x80` set and is followed by the value's number (0 for `temp`, 1 for `temp1`), so
+  the decoder names it as the board does. Boards with no repeats send exactly what older
+  firmware sent.
 - fport 2, layout: `0x4C`, then a `[sensor-id, port]` byte pair per part (none when
   nothing is set up).
 
