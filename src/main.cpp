@@ -185,10 +185,14 @@ void setup()
    }
 
    // Start the task to monitor the config button. Runs now in its own task, since there have been some issues with it
+   // NOTE: a long press starts the config portal INSIDE this task, so WiFiManager,
+   // the WebServer and all portal handlers (form parsing, JSON, SPIFFS writes,
+   // RTC/time setup on "Submit") run on this stack. 4000 bytes overflowed on
+   // Submit (stack canary -> reset), so keep this generous.
    xTaskCreatePinnedToCore(
        configButtonTask,
        "ConfigButtonTask",
-       4000, // Stack size
+       12288, // Stack size (bytes)
        NULL,
        1, // priority
        &configTaskHandle,
@@ -867,7 +871,9 @@ void updateTimeHandle()
    localtime_r(&rawtime, &timeInfo);
    currentDay = timeInfo.tm_mday;
 
-   if ((currentDay != lastDay) && (upload == "WIFI") && !WiFiManagerNS::NTPEnabled && !freshBoot)
+   // Not while the config portal runs: "Submit" sets the clock (day may change)
+   // and an HTTPS request from here would race the portal's WebServer in AP mode.
+   if ((currentDay != lastDay) && (upload == "WIFI") && !WiFiManagerNS::NTPEnabled && !freshBoot && !configPortal_run)
    {
       String header = get_header();
       if (!setEsp32TimeFromHeader(header, timeZone))

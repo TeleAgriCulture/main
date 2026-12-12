@@ -234,7 +234,8 @@ void readI2C_Connectors()
                 break; // was missing — caused NAN readings when sensor absent
             }
 
-            LOGD("BMP280 found, chipID=0x%02X", bmp.sensorID());
+            // chip ID tells what is really connected: 0x56-0x58 = BMP280, 0x60 = BME280
+            LOGI("BMP280 found, chipID=0x%02X", bmp.sensorID());
             delay(100);
 
             bmp.setSampling(Adafruit_BMP280::MODE_FORCED,
@@ -247,10 +248,20 @@ void readI2C_Connectors()
 
             if (bmp.takeForcedMeasurement())
             {
+                const float press_hPa = bmp.readPressure() / 100.0F;
                 newSensor.measurements[0].value = bmp.readTemperature();
-                newSensor.measurements[1].value = (double)(bmp.readPressure() / 100.00F);
-                newSensor.measurements[2].value = bmp.readAltitude(SEALEVELPRESSURE_HPA);
+                newSensor.measurements[1].value = (double)press_hPa;
+                // fixed sea-level reference -> drifts with the weather (~8 m per hPa)
+                newSensor.measurements[2].value = 44330.0 * (1.0 - pow(press_hPa / SEALEVELPRESSURE_HPA, 0.1903));
                 temperature = (float)newSensor.measurements[0].value;
+
+                // operating range 300..1100 hPa (datasheet): outside = bad sensor/read
+                if (!(press_hPa >= 300.0F && press_hPa <= 1100.0F))
+                {
+                    LOGW("BMP280: implausible pressure %.2f hPa -> press/alt set to NaN (check sensor)", press_hPa);
+                    newSensor.measurements[1].value = NAN;
+                    newSensor.measurements[2].value = NAN;
+                }
                 LOGI("BMP280: temp=%.2f C  press=%.2f hPa  alt=%.1f m",
                      (float)newSensor.measurements[0].value,
                      (float)newSensor.measurements[1].value,
@@ -259,13 +270,13 @@ void readI2C_Connectors()
             else
             {
                 LOGW("BMP280: forced measurement failed!");
+                break;
             }
 
-            if (hasNaN(newSensor))
-                LOGW("BMP280: NaN — not added to sensor vector");
-            else
-                if (hasNaN(newSensor))
-                LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
+            // Keep the sensor as long as the temperature is valid; NaN press/alt
+            // (implausible pressure) are skipped per value by WiFi/LoRa upload.
+            if (isnan((float)newSensor.measurements[0].value))
+                LOGW("BMP280: temperature NaN — not added to sensor vector");
             else
                 sensorVector.push_back(newSensor);
         }
@@ -288,14 +299,45 @@ void readI2C_Connectors()
                 break;
             }
 
-            LOGD("BME280 found, sensorID=0x%02X", bme.sensorID());
+            LOGI("BME280 found, sensorID=0x%02X", bme.sensorID());
+
+            // begin() leaves the sensor in NORMAL mode with 16x oversampling and
+            // waits only 100 ms, but one 16x/16x/16x conversion takes up to ~113 ms
+            // (datasheet 9.1). Use a forced measurement instead, which waits until
+            // the conversion is done (recommended "weather monitoring" setup).
+            bme.setSampling(Adafruit_BME280::MODE_FORCED,
+                            Adafruit_BME280::SAMPLING_X1, // temperature
+                            Adafruit_BME280::SAMPLING_X1, // pressure
+                            Adafruit_BME280::SAMPLING_X1, // humidity
+                            Adafruit_BME280::FILTER_OFF);
 
             Sensor newSensor = allSensors[BME_280];
+
+            if (!bme.takeForcedMeasurement())
+            {
+               LOGW("BME280: forced measurement failed!");
+               break;
+            }
+
+            const float press_hPa = bme.readPressure() / 100.0F;
             newSensor.measurements[0].value = bme.readHumidity();
             newSensor.measurements[1].value = bme.readTemperature();
-            newSensor.measurements[2].value = (double)(bme.readPressure() / 100.0F);
-            newSensor.measurements[3].value = bme.readAltitude(SEALEVELPRESSURE_HPA);
+            newSensor.measurements[2].value = (double)press_hPa;
+            // same formula as Adafruit readAltitude(), but from the value above
+            // (no second read). NOTE: relative to a fixed sea-level reference,
+            // so it drifts with the weather (~8 m per hPa).
+            newSensor.measurements[3].value = 44330.0 * (1.0 - pow(press_hPa / SEALEVELPRESSURE_HPA, 0.1903));
             temperature = (float)newSensor.measurements[1].value;
+
+            // Sensor operating range is 300..1100 hPa (datasheet 1.). Anything
+            // outside is a defective/counterfeit sensor or a bad read: don't upload
+            // it and don't derive a bogus altitude from it.
+            if (!(press_hPa >= 300.0F && press_hPa <= 1100.0F))
+            {
+               LOGW("BME280: implausible pressure %.2f hPa -> press/alt set to NaN (check sensor)", press_hPa);
+               newSensor.measurements[2].value = NAN;
+               newSensor.measurements[3].value = NAN;
+            }
 
             LOGI("BME280: hum=%.1f%%  temp=%.2f C  press=%.2f hPa  alt=%.1f m",
                  (float)newSensor.measurements[0].value,
@@ -303,11 +345,10 @@ void readI2C_Connectors()
                  (float)newSensor.measurements[2].value,
                  (float)newSensor.measurements[3].value);
 
-            if (hasNaN(newSensor))
-                LOGW("BME280: NaN — not added to sensor vector");
-            else
-                if (hasNaN(newSensor))
-                LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
+            // Keep the sensor as long as the temperature is valid; NaN press/alt
+            // (implausible pressure) are skipped per value by WiFi/LoRa upload.
+            if (isnan((float)newSensor.measurements[1].value))
+                LOGW("BME280: temperature NaN — not added to sensor vector");
             else
                 sensorVector.push_back(newSensor);
         }

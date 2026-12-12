@@ -323,7 +323,7 @@ void load_Connectors()
 
 void save_Connectors()
 {
-   StaticJsonDocument<800> doc;
+   DynamicJsonDocument doc(800); // heap, not stack (called from the config portal task)
 
    // I2C
    JsonArray jsonI2C = doc.createNestedArray("I2C_connectors");
