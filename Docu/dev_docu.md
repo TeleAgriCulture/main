@@ -454,7 +454,7 @@ The loop() function processes:
 ### Build-Time Configuration Flags (platformio.ini)
 | Flag | Purpose | Default | Options |
 |------|---------|---------|---------|
-| `TAC_VERSION` | Firmware version string | `"1.97"` | String |
+| `TAC_VERSION` | Firmware version string | `"1.98"` | String |
 | `TAC_REGION` | LoRa region code, sent in the `X-Firmware` header | set per region env | `EU`, `US`, `AU`, `AS`, `JP`, `KR`, `IN` |
 | `TAC_LOG_LEVEL` | Debug verbosity for TAC libraries | `3` | 0-5 |
 | `DEBUG_PRINT` | Master debug output control | `false` | true/false |
