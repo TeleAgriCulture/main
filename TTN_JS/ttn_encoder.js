@@ -10,9 +10,11 @@
  * Values without it are numbered in the order they arrive, as before, so
  * boards on older firmware decode exactly as they always have.
  *
- * fport 2, layout: 0x4C, then [sensor-id, port] byte pairs saying which part
- * is on which socket (none: nothing is set up). The kits site reads it from the raw payload, so it
- * decodes to no readings. Any other fport 2 payload decodes as readings.
+ * fport 2, layout: 0x4D, the firmware version (major, minor), then
+ * [sensor-id, port] byte pairs saying which part is on which socket (none:
+ * nothing is set up). Earlier test builds send 0x4C and the pairs, without the
+ * version. The kits site reads both from the raw payload, so they decode to
+ * no readings. Any other fport 2 payload decodes as readings.
  *
  * Port byte (layout only): 0x08-0x7F an I2C address; 0x80 + (connector << 4
  * | socket), connector 0 = ADC, 1 = 1-Wire, 2 = I2C 5V, 3 = extra. See
@@ -24,7 +26,7 @@ function decodeUplink(input) {
   let count = {};
   let warnings = [];
 
-  if (input.fPort === 2 && b.length > 0 && b[0] === 0x4c) {
+  if (input.fPort === 2 && b.length > 0 && (b[0] === 0x4c || b[0] === 0x4d)) {
     return { data: {}, warnings: [], errors: [] };
   }
 

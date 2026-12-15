@@ -82,6 +82,26 @@
 #include "osc_support.h"
 #include "esp_task_wdt.h"
 
+// Each region env in platformio.ini sets TAC_REGION. A build without one
+// names the plan LMIC was built for (EU868 when none is chosen).
+#ifndef TAC_REGION
+#if defined(CFG_us915)
+#define TAC_REGION "US"
+#elif defined(CFG_au915)
+#define TAC_REGION "AU"
+#elif defined(CFG_as923) && defined(LMIC_COUNTRY_CODE) && LMIC_COUNTRY_CODE == LMIC_COUNTRY_CODE_JP
+#define TAC_REGION "JP"
+#elif defined(CFG_as923)
+#define TAC_REGION "AS"
+#elif defined(CFG_kr920)
+#define TAC_REGION "KR"
+#elif defined(CFG_in866)
+#define TAC_REGION "IN"
+#else
+#define TAC_REGION "EU"
+#endif
+#endif
+
 #define DEBUG_PRINT false // full debug print
 #define DOUBLERESETDETECTOR_DEBUG true
 
@@ -572,6 +592,9 @@ void wifi_sendData(void)
 
    https.addHeader("Content-Type", "application/json");
    https.addHeader("Authorization", api_Bearer);
+   // Version and region, for the kit page (e.g. "1.98 EU").
+   https.addHeader("X-Firmware", TAC_VERSION " " TAC_REGION);
+   LOGI("X-Firmware: %s", TAC_VERSION " " TAC_REGION);
 
    https.setTimeout(5000);
 
@@ -1096,7 +1119,7 @@ void updateDisplay()
 }
 
 // The layout uplink waiting to go after this wake's readings (sensor_identity.hpp).
-static uint8_t loraLayoutBytes[1 + 2 * LAYOUT_MAX_ENTRIES];
+static uint8_t loraLayoutBytes[LAYOUT_LORA_HEADER + 2 * LAYOUT_MAX_ENTRIES];
 static uint8_t loraLayoutLength = 0;
 static uint32_t loraLayoutHash = 0;
 

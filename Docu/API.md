@@ -309,6 +309,14 @@ layout for the kit, it adds the header `X-Layout: wanted` to its `204` reply.
 The TeleAgriCulture board sends its layout in a compact form of its own,
 described in the firmware's [README](../README.md#keys-and-sockets).
 
+**Firmware version.** A device can send the header `X-Firmware: <version>
+<region>`, for example `X-Firmware: 1.98 EU`: a `major.minor` version, a space
+and a two-letter region code. The app shows it to the kit's members and admins.
+A header in any other form is ignored, and the readings are still stored. The
+TeleAgriCulture board sends it with every upload from firmware 1.98 on. LoRaWAN
+boards report their version in the layout uplink instead (the firmware's
+[README](../README.md#keys-and-sockets)).
+
 | Status | Meaning |
 | --- | --- |
 | `204 No Content` | The readings were received. |

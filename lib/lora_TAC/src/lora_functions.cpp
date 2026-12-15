@@ -220,7 +220,7 @@ bool loraLayoutDone = false;
 
 bool lora_sendLayout(const uint8_t *bytes, uint8_t length)
 {
-   // fport 2: the site reads it as a layout (first byte 0x4C), never as readings.
+   // fport 2: the site reads it as a layout (first byte 0x4D), never as readings.
    // LMIC refuses it while another uplink is queued or in progress.
    const lmic_tx_error_t result = LMIC_setTxData2(2, (xref2u1_t)bytes, length, 0);
    if (result != LMIC_ERROR_SUCCESS)

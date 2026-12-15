@@ -21,8 +21,10 @@
  * LAYOUT
  *   One [sensor-id, port] pair per configured part; sensor-id is the
  *   `sensor-id` in proto_sensors (the SensorsImplemented value + 1).
- *   Wi-Fi: `_layout` in an upload. LoRa: its own uplink on fport 2, starting
- *   with the marker byte 0x4C. Sent after a power-on, after the sockets
+ *   Wi-Fi: `_layout` in an upload. LoRa: its own uplink on fport 2: the
+ *   marker byte 0x4D, the firmware version as two bytes (major, minor), then
+ *   the pairs. (Earlier test builds sent 0x4C and the pairs, with no version; the
+ *   site reads both.) Sent after a power-on, after the sockets
  *   change, when the site asks for it (Wi-Fi, `X-Layout: wanted`), and once a
  *   day on LoRa, whose uplinks are unconfirmed and may be lost. A board with
  *   nothing set up sends an empty layout, so the site does not keep the old one.
@@ -37,7 +39,9 @@
 
 #include <init_Board.h>
 
-#define LAYOUT_LORA_MARKER 0x4C
+#define LAYOUT_LORA_MARKER 0x4D
+// Marker plus the two version bytes.
+#define LAYOUT_LORA_HEADER 3
 #define LAYOUT_MAX_ENTRIES (I2C_NUM + ADC_NUM + ONEWIRE_NUM + I2C_5V_NUM + EXTRA_NUM)
 
 // A clock reading before 2024-01-01 means the clock has not been set yet.
@@ -324,6 +328,28 @@ uint32_t addLayoutIfDue(JsonDocument &doc)
     return hash;
 }
 
+// One number of a "major.minor" version string, read at compile time.
+static constexpr unsigned versionNumber(const char *s, unsigned value = 0)
+{
+    return (*s >= '0' && *s <= '9') ? versionNumber(s + 1, value * 10 + (*s - '0')) : value;
+}
+static constexpr const char *afterDot(const char *s)
+{
+    return *s == '\0' ? s : (*s == '.' ? s + 1 : afterDot(s + 1));
+}
+// Whether s is digits, one dot, exactly two digits ("1.98", "2.00").
+static constexpr bool versionDigit(char c)
+{
+    return c >= '0' && c <= '9';
+}
+static constexpr bool versionForm(const char *s, bool any = false)
+{
+    return versionDigit(*s) ? versionForm(s + 1, true)
+                       : (*s == '.' && any && versionDigit(s[1]) && versionDigit(s[2]) && s[3] == '\0');
+}
+static_assert(versionForm(TAC_VERSION) && versionNumber(TAC_VERSION) < 256,
+              "TAC_VERSION must be major.minor with a two-digit minor (1.98, 2.00), major 0-255");
+
 // JSON capacity addLayoutIfDue() can need.
 static size_t layoutJsonCapacity()
 {
@@ -331,8 +357,9 @@ static size_t layoutJsonCapacity()
            LAYOUT_MAX_ENTRIES * JSON_ARRAY_SIZE(2) + 32;
 }
 
-// The LoRa layout uplink when one is due: marker, then [id, port] pairs (just
-// the marker when nothing is set up). Called once per readings upload.
+// The LoRa layout uplink when one is due: marker, version (major, minor), then
+// [id, port] pairs (no pairs when nothing is set up). Called once per readings
+// upload.
 // Returns its length (0 when not due) and the hash to mark once it is sent.
 size_t loraLayoutIfDue(uint8_t *buffer, size_t capacity, uint32_t &hash)
 {
@@ -345,11 +372,13 @@ size_t loraLayoutIfDue(uint8_t *buffer, size_t capacity, uint32_t &hash)
 
     if (!(layoutChanged(hash) || layoutDayElapsed()))
         return 0;
-    if (capacity < 1 + 2 * n)
+    if (capacity < LAYOUT_LORA_HEADER + 2 * n)
         return 0;
 
     size_t length = 0;
     buffer[length++] = LAYOUT_LORA_MARKER;
+    buffer[length++] = (uint8_t)versionNumber(TAC_VERSION);
+    buffer[length++] = (uint8_t)versionNumber(afterDot(TAC_VERSION));
     for (size_t i = 0; i < n; i++)
     {
         buffer[length++] = entries[i].id;

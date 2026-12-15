@@ -430,6 +430,12 @@ power-on, after the sockets change, or when the site answers an upload with
 after the sockets change, and once a day. A board with nothing set up sends an empty
 layout, so the site does not keep the old one.
 
+The board also tells the site which firmware it runs. Every Wi-Fi upload carries the header
+`X-Firmware: <version> <region>`, for example `X-Firmware: 1.98 EU`. The region is the build's
+LoRa region code (`EU`, `US`, `AU`, `AS`, `JP`, `KR`, `IN`), set as `TAC_REGION` in each
+`platformio.ini` env. On LoRa the version travels in the layout uplink (below); the site knows
+the region from the kit's TTN application.
+
 In the layout, a socket is one byte: `0x08`–`0x7F` is an I2C address, and
 `0x80 + (connector << 4 | socket)` is a numbered socket, with connector 0 = analog,
 1 = 1-Wire, 2 = I2C 5V, 3 = extra.
@@ -441,8 +447,9 @@ TAC application on The Things Network needs):
   byte has `0x80` set and is followed by the value's number (0 for `temp`, 1 for `temp1`), so
   the decoder names it as the board does. Boards with no repeats send exactly what older
   firmware sent.
-- fport 2, layout: `0x4C`, then a `[sensor-id, port]` byte pair per part (none when
-  nothing is set up).
+- fport 2, layout: `0x4D`, the firmware version as two bytes (major, minor, so `1, 98` for
+  1.98), then a `[sensor-id, port]` byte pair per part (none when nothing is set up).
+  Earlier test builds send `0x4C` and the pairs, without the version; the site reads both.
 
 
 ### ADS1115 — analog sensor expansion
