@@ -20,7 +20,8 @@ enum ValueOrder {
   MV, MGL, MSCM, PH, DBA, DEPTH, UV_I, RGB, ANGLE, KOHM,
   RED_v, GREEN_v, BLUE_v, CLEAR_v,
   DIRECTION, SPEED, BPM,
-  ACC_X, ACC_Y, ACC_Z
+  ACC_X, ACC_Y, ACC_Z,
+  FLAME_V // DFR flame: was sent as VOLT, which LoRa decoded as Battery
 };
 
 enum SensorsImplemented {
@@ -39,6 +40,12 @@ public:
   ValueOrder valueOrder;
   String unit;
   String data_name;
+  // Its number among the values of its kind (0 for the first): `temp1` is
+  // index 1. Set by applyStableNames (sensor_identity.hpp).
+  uint8_t index = 0;
+  // Another configured part sends the same kind of value: LoRa then sends
+  // the index after the type byte, so the decoder names it the same way.
+  bool repeated = false;
 };
 
 class Sensor {
@@ -50,6 +57,9 @@ public:
   Measurement measurements[8];
   int addr_num;
   String possible_i2c_add[4];
+  // Where this reading came from, as a layout port byte (sensor_identity.hpp):
+  // an I2C address, or 0x80 + (connector << 4 | socket number). 0 = none.
+  uint8_t port;
 
   Sensor();
   Sensor(const Sensor &s);

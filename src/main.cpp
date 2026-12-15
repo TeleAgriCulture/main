@@ -82,6 +82,26 @@
 #include "osc_support.h"
 #include "esp_task_wdt.h"
 
+// Each region env in platformio.ini sets TAC_REGION. A build without one
+// names the plan LMIC was built for (EU868 when none is chosen).
+#ifndef TAC_REGION
+#if defined(CFG_us915)
+#define TAC_REGION "US"
+#elif defined(CFG_au915)
+#define TAC_REGION "AU"
+#elif defined(CFG_as923) && defined(LMIC_COUNTRY_CODE) && LMIC_COUNTRY_CODE == LMIC_COUNTRY_CODE_JP
+#define TAC_REGION "JP"
+#elif defined(CFG_as923)
+#define TAC_REGION "AS"
+#elif defined(CFG_kr920)
+#define TAC_REGION "KR"
+#elif defined(CFG_in866)
+#define TAC_REGION "IN"
+#else
+#define TAC_REGION "EU"
+#endif
+#endif
+
 #define DEBUG_PRINT false // full debug print
 #define DOUBLERESETDETECTOR_DEBUG true
 
@@ -478,7 +498,7 @@ void wifi_sendData(void)
       }
    }
 
-   const size_t capacity = JSON_OBJECT_SIZE(nItems + 1) + keyBytes + nItems * 16 + 64;
+   const size_t capacity = JSON_OBJECT_SIZE(nItems + 2) + keyBytes + nItems * 16 + 64 + layoutJsonCapacity();
    DynamicJsonDocument docMeasures(capacity);
 
    LOGD("build JSON: sensors=%u, items=%u, capacity=%u",
@@ -516,6 +536,10 @@ void wifi_sendData(void)
    getLocalTimeString(timeString, sizeof(timeString));
    if (timeString[0] != '\0')
       docMeasures["time"] = timeString;
+
+   // What is plugged in where, when the site has not got it yet
+   // (sensor_identity.hpp). 0 when not added to this upload.
+   const uint32_t layoutSent = addLayoutIfDue(docMeasures);
 
    if (docMeasures.overflowed())
    {
@@ -568,8 +592,15 @@ void wifi_sendData(void)
 
    https.addHeader("Content-Type", "application/json");
    https.addHeader("Authorization", api_Bearer);
+   // Version and region, for the kit page (e.g. "1.98 EU").
+   https.addHeader("X-Firmware", TAC_VERSION " " TAC_REGION);
+   LOGI("X-Firmware: %s", TAC_VERSION " " TAC_REGION);
 
    https.setTimeout(5000);
+
+   // The site answers `X-Layout: wanted` when it holds no layout for this kit.
+   const char *replyHeaders[] = {"X-Layout"};
+   https.collectHeaders(replyHeaders, 1);
 
    const int httpCode = https.POST((uint8_t *)output.c_str(), output.length());
    if (httpCode <= 0)
@@ -580,6 +611,16 @@ void wifi_sendData(void)
    }
 
    LOGI("HTTP %d", httpCode);
+   if (httpCode >= 200 && httpCode < 300)
+   {
+      if (layoutSent != 0)
+         markLayoutSent(layoutSent);
+      else if (https.header("X-Layout") == "wanted")
+      {
+         LOGI("layout: the site asked for it, sending with the next upload");
+         rtcLayoutWanted = true;
+      }
+   }
    https.end();
 }
 
@@ -1077,6 +1118,11 @@ void updateDisplay()
    }
 }
 
+// The layout uplink waiting to go after this wake's readings (sensor_identity.hpp).
+static uint8_t loraLayoutBytes[LAYOUT_LORA_HEADER + 2 * LAYOUT_MAX_ENTRIES];
+static uint8_t loraLayoutLength = 0;
+static uint32_t loraLayoutHash = 0;
+
 void handleLoraLoop()
 {
    os_runloop_once(); // Run the LoRaWAN OS run loop
@@ -1101,6 +1147,22 @@ void handleLoraLoop()
       }
 
       lora_sendData();
+
+      loraLayoutLength = loraLayoutIfDue(loraLayoutBytes, sizeof(loraLayoutBytes), loraLayoutHash);
+      loraLayoutPending = loraLayoutLength > 0;
+   }
+
+   // Once the readings are out, the layout goes as its own uplink on fport 2.
+   // It counts as sent only once LMIC has taken it and reported it complete.
+   if (loraLayoutPending && loraJoined && LMIC_queryTxReady() &&
+       lora_sendLayout(loraLayoutBytes, loraLayoutLength))
+   {
+      loraLayoutPending = false;
+   }
+   if (loraLayoutDone)
+   {
+      markLayoutSent(loraLayoutHash);
+      loraLayoutDone = false;
    }
 
    if (loraJoinFailed && useDisplay)

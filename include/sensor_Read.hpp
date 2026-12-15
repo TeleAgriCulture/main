@@ -53,6 +53,7 @@
 #include "drivers/DSTherm.h"
 #include "utils/Placeholder.h"
 #include <GravityTDS.h>
+#include <sensor_identity.hpp> // ports, port-suffixed names, layout message
 #include <pulse_sensor.hpp> // PulseSensor beat detection (continuous sampling task, LIVE mode)
 
 #define SPF_ANEMOMETER_MEASURE_INTERVAL 5000  // ms measurement window
@@ -99,7 +100,6 @@ void readOneWire_Connectors();
 void readI2C_5V_Connector();
 void readSPI_Connector();
 void readEXTRA_Connectors();
-void updateDataNames(std::vector<Sensor> &sensorVector);
 float mapfloat(float x, float in_min, float in_max, float out_min, float out_max);
 
 // LevelSensor
@@ -178,11 +178,12 @@ void sensorRead()
 
     if (!forceConfig)
     {
+        g_readPort = 0; // the battery has no socket
         Sensor newSensor = allSensors[BATTERY];
         newSensor.measurements->value = getBatteryVoltage();
         LOGD("Battery: %.2f V", (float)newSensor.measurements->value);
         if (!hasNaN(newSensor))
-            sensorVector.push_back(newSensor);
+            pushReading(newSensor);
 
         // Serial.println("\nSensorRead.....");
         DEBUG_PRINT("Sensor Read ....");
@@ -196,7 +197,7 @@ void sensorRead()
     digitalWrite(SW_5V, LOW);
     digitalWrite(LED, LOW);
 
-    updateDataNames(sensorVector); // adding # to sensor data_name (e.g. temp, temp1, temp2 ....)
+    applyStableNames(sensorVector); // temp, temp1 ... from the configured sockets, not from what read (sensor_identity.hpp)
     newSensorDataAvailable=true; // sets Data flag
     LOGI("=== Sensor Read done: %d sensor(s) ===", (int)sensorVector.size());
 }
@@ -207,6 +208,7 @@ void readI2C_Connectors()
 
     for (int j = 0; j < I2C_NUM; j++)
     {
+        g_readPort = i2cAddressOf(I2C_con_table[j]);
         switch (int(I2C_con_table[j].sensorIndex))
         {
         case NO:
@@ -278,7 +280,7 @@ void readI2C_Connectors()
             if (isnan((float)newSensor.measurements[0].value))
                 LOGW("BMP280: temperature NaN — not added to sensor vector");
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -350,7 +352,7 @@ void readI2C_Connectors()
             if (isnan((float)newSensor.measurements[1].value))
                 LOGW("BME280: temperature NaN — not added to sensor vector");
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -433,7 +435,7 @@ void readI2C_Connectors()
             if (hasNaN(newSensor))
                 LOGW("SCD4x: NaN — not added to sensor vector");
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -509,7 +511,7 @@ void readI2C_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -565,7 +567,7 @@ void readI2C_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -588,7 +590,7 @@ void readI2C_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -659,7 +661,7 @@ void readI2C_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -677,7 +679,7 @@ void readI2C_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -711,7 +713,7 @@ void readI2C_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -740,7 +742,7 @@ void readI2C_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -775,7 +777,7 @@ void readI2C_Connectors()
                 if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -811,7 +813,7 @@ void readI2C_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -879,7 +881,7 @@ void readI2C_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -893,6 +895,7 @@ void readADC_Connectors()
 {
     for (int i = 0; i < ADC_NUM; i++)
     {
+        g_readPort = socketPort(PORT_ADC, i + 1);
         switch (ADC_con_table[i])
         {
         case NO:
@@ -945,7 +948,7 @@ void readADC_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
 
             // pinMode(tdsSensorPin, INPUT);
 
@@ -976,7 +979,7 @@ void readADC_Connectors()
             //         Sensor newSensor = allSensors[TDS];
             //         newSensor.measurements[0].value = tdsValue;
 
-            //         sensorVector.push_back(newSensor);
+            //         pushReading(newSensor);
             //     }
             // } while (millis() - messureTime < 2000U);
         }
@@ -1010,7 +1013,7 @@ void readADC_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -1041,7 +1044,7 @@ void readADC_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -1080,7 +1083,7 @@ void readADC_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -1121,7 +1124,7 @@ void readADC_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -1165,7 +1168,7 @@ void readADC_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -1207,7 +1210,7 @@ void readADC_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -1249,7 +1252,7 @@ void readADC_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -1291,7 +1294,7 @@ void readADC_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -1322,7 +1325,7 @@ void readADC_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -1338,7 +1341,7 @@ void readADC_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -1352,6 +1355,7 @@ void readOneWire_Connectors()
 {
     for (int OWi = 0; OWi < ONEWIRE_NUM; OWi++)
     {
+        g_readPort = socketPort(PORT_ONE_WIRE, OWi + 1);
         switch (OneWire_con_table[OWi])
         {
         case NO:
@@ -1401,7 +1405,7 @@ void readOneWire_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -1443,7 +1447,7 @@ void readOneWire_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -1506,7 +1510,7 @@ void readOneWire_Connectors()
                     if (hasNaN(newSensor)) {
                         LOGW("DS18B20: NaN — not added to sensor vector");
                     } else {
-                        sensorVector.push_back(newSensor);
+                        pushReading(newSensor);
                         temperature = float(newSensor.measurements[0].value);
                         LOGI("DS18B20 pin=%d: temp=%.3f C (used for TDS compensation)", ds18b20SensorPin, temperature);
                     }
@@ -1553,7 +1557,7 @@ void readOneWire_Connectors()
             if (hasNaN(newSensor))
                 LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
             else
-                sensorVector.push_back(newSensor);
+                pushReading(newSensor);
         }
         break;
 
@@ -1565,6 +1569,7 @@ void readOneWire_Connectors()
 
 void readI2C_5V_Connector()
 {
+    g_readPort = socketPort(PORT_I2C_5V, 1);
     if (I2C_5V_con_table[0].sensorIndex == MULTIGAS)
     {
         String addrStr = allSensors[MULTIGAS].possible_i2c_add[I2C_5V_con_table[0].addrIndex];
@@ -1665,7 +1670,7 @@ void readI2C_5V_Connector()
         if (hasNaN(newSensor))
             LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
         else
-            sensorVector.push_back(newSensor);
+            pushReading(newSensor);
 
         Wire.end();
     }
@@ -1695,7 +1700,7 @@ void readI2C_5V_Connector()
         if (hasNaN(newSensor))
             LOGW("%s: NaN — not added to sensor vector", newSensor.sensor_name.c_str());
         else
-            sensorVector.push_back(newSensor);
+            pushReading(newSensor);
 
         multiGasV1.powerOff();
     }
@@ -1708,6 +1713,7 @@ void readI2C_5V_Connector()
 
 void readSPI_Connector()
 {
+    g_readPort = 0; // the SPI socket has no port code
     if (SPI_con_table[0] != NO)
     {
         Serial.println("\nNo SPI Sensor implemented now...");
@@ -1721,6 +1727,15 @@ void readSPI_Connector()
 
 void readEXTRA_Connectors()
 {
+    for (int i = 0; i < EXTRA_NUM; i++)
+    {
+        if (EXTRA_con_table[i] < 0)
+            continue;
+        // Nothing is read on the extra sockets yet; a reader added here
+        // pushes its readings with this socket's port.
+        g_readPort = socketPort(PORT_EXTRA, i + 1);
+    }
+    g_readPort = 0;
 }
 
 bool parseI2CAddress(const String &addressString, uint8_t *addressValue)
@@ -1846,28 +1861,6 @@ static void printScratchpad(const DSTherm::Scratchpad &scrpd)
     Serial.print(" C");
 
     Serial.println();
-}
-
-void updateDataNames(std::vector<Sensor> &sensorVector)
-{
-    std::unordered_map<ValueOrder, int> valueOrderCount;
-
-    for (Sensor &sensor : sensorVector)
-    {
-        for (Measurement &measurement : sensor.measurements)
-        {
-            ValueOrder valueOrder = measurement.valueOrder;
-            if (valueOrderCount.find(valueOrder) == valueOrderCount.end())
-            {
-                valueOrderCount[valueOrder] = 0;
-            }
-            int count = ++valueOrderCount[valueOrder];
-            if (count > 1)
-            {
-                measurement.data_name += String(count - 1);
-            }
-        }
-    }
 }
 
 float mapfloat(float x, float in_min, float in_max, float out_min, float out_max)

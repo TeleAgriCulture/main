@@ -1,8 +1,34 @@
+/*
+ * TeleAgriCulture board uplinks for The Things Network (install the same
+ * decoder in every TAC application: tac, tac-us, tac-asia).
+ *
+ * fport 1, readings: per value a type byte (the firmware's ValueOrder), then
+ * the value. Repeats of a kind are numbered `temp`, `temp1`, `temp2`, as
+ * the board names them over Wi-Fi. If the type byte has 0x80 set, an index
+ * byte follows it: the board's own number for that value (0 for `temp`, 1
+ * for `temp1`), so a part that failed this cycle does not shift the rest.
+ * Values without it are numbered in the order they arrive, as before, so
+ * boards on older firmware decode exactly as they always have.
+ *
+ * fport 2, layout: 0x4D, the firmware version (major, minor), then
+ * [sensor-id, port] byte pairs saying which part is on which socket (none:
+ * nothing is set up). Earlier test builds send 0x4C and the pairs, without the
+ * version. The kits site reads both from the raw payload, so they decode to
+ * no readings. Any other fport 2 payload decodes as readings.
+ *
+ * Port byte (layout only): 0x08-0x7F an I2C address; 0x80 + (connector << 4
+ * | socket), connector 0 = ADC, 1 = 1-Wire, 2 = I2C 5V, 3 = extra. See
+ * include/sensor_identity.hpp in the firmware.
+ */
 function decodeUplink(input) {
   let b = input.bytes || [];
   let output = {};
   let count = {};
   let warnings = [];
+
+  if (input.fPort === 2 && b.length > 0 && (b[0] === 0x4c || b[0] === 0x4d)) {
+    return { data: {}, warnings: [], errors: [] };
+  }
 
   function safeSlice(arr, n) {
     if (arr.length < n) {
@@ -152,7 +178,11 @@ function decodeUplink(input) {
     { data_name: "clear", encoding: "uint16" },
     { data_name: "wind_dir", encoding: "uint16" },
     { data_name: "wind_spd", encoding: "rawfloat" },
-    { data_name: "BPM", encoding: "uint16" }
+    { data_name: "BPM", encoding: "uint16" },
+    { data_name: "acc_x", encoding: "rawfloat" },
+    { data_name: "acc_y", encoding: "rawfloat" },
+    { data_name: "acc_z", encoding: "rawfloat" },
+    { data_name: "flame", encoding: "temp" }
   ];
 
   while (b.length > 0) {
@@ -163,6 +193,16 @@ function decodeUplink(input) {
     b = res[1];
 
     let von = idBytes[0];
+    let index = null;
+
+    if (von & 0x80) {
+      von = von & 0x7f;
+      res = safeSlice(b, 1);
+      if (!res) break;
+      index = res[0][0];
+      b = res[1];
+    }
+
     let vo = valueOrders[von];
 
     if (!vo) {
@@ -182,6 +222,13 @@ function decodeUplink(input) {
 
     // Round value to meaningful decimal places
     v = roundToMeaningful(v, vo.data_name);
+
+    if (index !== null) {
+      // The board's own number: temp, temp1, temp2.
+      output[vo.data_name + (index > 0 ? index : "")] = v;
+      count[vo.data_name] = Math.max(count[vo.data_name] || 0, index + 1);
+      continue;
+    }
 
     if (vo.data_name in count) {
       output[vo.data_name + count[vo.data_name]] = v;
