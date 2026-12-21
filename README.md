@@ -331,42 +331,93 @@ the online [Docu Page](Docu).
 
 ## Implemented Sensors
 
-Each entry is tagged with the **board connector** it plugs into:
-`[I2C]` · `[I2C-5V]` (Grove 5 V I2C) · `[ADC]` (analog input) · `[1-Wire]` · `[EXTRA]` (special pin / function).
+Sensors are grouped by the connector they plug into. **ID** is the sensor-id the
+board uses in its layout message. **Sends** lists each reading's key and unit.
 
-- `[I2C]` **ADS1115** — optional 4-channel 16-bit ADC **analog-sensor expansion** (I2C 0x48) for aquaponic/hydroponic water-quality probes: ORP, dissolved oxygen, EC, pH — see [ADS1115 — analog sensor expansion](#ads1115--analog-sensor-expansion) below
-- `[EXTRA]` **BATTERY** — battery voltage read from onboard BATSENS pin
-- `[I2C]` **BH_1745** — ROHM BH1745NUC RGBC color sensor, outputs Red / Green / Blue / Clear counts (I2C 0x38 / 0x39)
-- `[I2C]` **BH_1750** — ambient light sensor, lux output (I2C 0x23 / 0x5C)
-- `[I2C]` **BME_280** — temperature, humidity and barometric pressure (I2C)
-- `[I2C]` **BMP_280** — temperature and barometric pressure (I2C)
-- `[I2C]` **BMP_680** — temperature, humidity, pressure and VOC air quality index (I2C)
-- `[ADC]` **CAP_SOIL** — capacitive soil moisture sensor (analog)
-- `[ADC]` **CAP_GROOVE** — capacitive groove soil moisture sensor (analog)
-- `[ADC]` **DFR FLAME** — DFRobot analog flame detection sensor
-- `[ADC]` **DFR LIGHT** — DFRobot analog ambient light sensor
-- `[ADC]` **DFR LM35** — DFRobot LM35 analog linear temperature sensor
-- `[1-Wire]` **DHT11** — digital temperature and humidity sensor
-- `[1-Wire]` **DHT22** — digital temperature and humidity sensor (higher accuracy than DHT11)
-- `[1-Wire]` **DS18B20** — 1-Wire waterproof temperature sensor, supports multiple sensors on one bus
-- `[ADC]` **HEART_RATE** — Gravity Heart Rate Monitor Sensor (SEN0203 based on AD8232), outputs BPM (analog)
-- `[I2C]` **LEVEL** — water level sensor (read on the I2C connector)
-- `[I2C]` **LIS331HH** — 3-axis linear accelerometer, ±6 g full-scale, outputs X / Y / Z in g (I2C 0x18 / 0x19)
-- `[I2C]` **LTR_390** — UV index and ambient light sensor (I2C 0x53)
-- `[I2C-5V]` **MultiGasV1** — Grove Multichannel Gas Sensor V1 (I2C 0x04) — H₂, CO, NO₂, NH₃, C₄H₁₀, C₃H₈, CH₄, C₂H₅OH
-- `[I2C-5V]` **MultiGasV2** — Grove Multichannel Gas Sensor V2 (I2C 0x08) — same gas channels, updated hardware
-- `[ADC]` **PRE_LVL** — DFRobot throw-in liquid level transmitter (analog pressure-based depth sensor)
-- `[I2C]` **RTCDS3231** — DS3231 real-time clock module with onboard temperature sensor (I2C 0x68)
-- `[I2C]` **SCD4x CO2** — Sensirion SCD40 / SCD41 CO₂, temperature and humidity sensor (I2C 0x62); the firmware auto-detects which variant (SCD40/SCD41/SCD43) is attached
-- `[EXTRA]` **SERVO** — servo motor output *(control logic not yet implemented)*
-- `[I2C]` **SHT_21** — temperature and humidity sensor (I2C 0x40)
-- `[ADC]` **SOUND** — DFRobot Gravity analog sound level meter (dB)
-- `[ADC]` **SPF_WINDVANE** — SparkFun Weather Meter Kit wind vane, 16-direction ADC lookup, output in degrees
-- `[1-Wire]` **SPF_ANEMOMETER** — SparkFun Weather Meter Kit anemometer, pulse counting over 5 s, output in km/h
-- `[ADC]` **TDS** — analog total dissolved solids sensor (water quality, ppm)
-- `[ADC]` **UV_DFR** — DFRobot ML8511 analog UV sensor, outputs UV index
-- `[I2C]` **VEML7700** — high-accuracy ambient light sensor, lux and white light (I2C 0x10)
-- `[EXTRA]` **WS2812** — RGB LED strip output *(control logic not yet implemented)*
+### I2C (4 sockets)
+
+| Part | ID | Address | Sends | Notes |
+|---|---|---|---|---|
+| **ADS1115** | 16 | `0x48` / `0x49` | `ORP` mV, `DO` mg/L, `EC` mS/cm, `PH` | Analog expansion for water-quality probes, see [below](#ads1115--analog-sensor-expansion). LoRa sends `ORP` as `OPR`. |
+| **BH_1745** | 28 | `0x38` / `0x39` | `red`, `green`, `blue`, `clear` (raw counts) | RGBC colour sensor |
+| **BH_1750** | 25 | `0x23` / `0x5C` | `lux` lx | Ambient light |
+| **BME_280** | 15 | `0x77` / `0x76` | `temp` °C, `hum` %, `press` hPa, `alt` m | |
+| **BMP_280** | 1 | `0x76` / `0x77` | `temp` °C, `press` hPa, `alt` m | |
+| **BMP_680** | 24 | `0x77` / `0x76` | `temp` °C, `hum` %, `press` hPa, `alt` m, `resist` kΩ | BME680, gas resistance as `resist` |
+| **Level** | 2 | `0x78` / `0x77` | `height` mm | Water level |
+| **LIS331HH** | 32 | `0x18` / `0x19` | `acc_x`, `acc_y`, `acc_z` g | 3-axis accelerometer, ±6 g |
+| **LTR_390** | 27 | `0x53` | `lux` lx, `UV Index` | |
+| **RTCDS3231** | 11 | `0x68` | `temp` °C | Real-time clock, board temperature |
+| **SCD4x CO2** | 33 | `0x62` | `co2` ppm, `temp` °C, `hum` % | SCD40/41/43, variant detected at boot |
+| **SHT_21** | 26 | `0x40` | `temp` °C, `hum` % | |
+| **VEML7700** | 3 | `0x10` | `lux` lx, `ambient` lx | Listed as `VELM7700` in the portal |
+
+The first address is the default.
+
+### I2C 5V (1 Grove socket)
+
+| Part | ID | Address | Sends | Notes |
+|---|---|---|---|---|
+| **MultiGasV1** | 10 | `0x04` / `0x19` | `CO`, `NO2`, `NH3`, `C3H8`, `C4H10`, `CH4`, `H2`, `C2H5OH` ppm | Heats up for 20 s before reading |
+| **MultiGasV2** | 9 | `0x08` / `0x55` | `CO`, `NO2` ppm | |
+
+### Analog (3 sockets)
+
+| Part | ID | Sends | Notes |
+|---|---|---|---|
+| **CAP Soil** | 5 | `mois` % | Capacitive soil moisture, calibrated |
+| **CAP Groove** | 6 | `mois` (raw) | Grove capacitive soil moisture |
+| **DFR FLAME** | 22 | `flame` V | |
+| **DFR LIGHT** | 20 | `Light int.` lx | |
+| **DFR LM35** | 21 | `temp` °C | |
+| **DFRobot UV** | 19 | `UV Int.` mW/cm² | ML8511 |
+| **Heart BPM** | 31 | `BPM` | Gravity heart rate monitor (AD8232) |
+| **Pressure LVL** | 18 | `Pressure lvl` mm | Throw-in liquid level transmitter |
+| **Sound LVL** | 17 | `Sound lvl` dBA | |
+| **SPF_WINDVANE** | 29 | `wind_dir` ° | SparkFun weather kit, 16 directions |
+| **TDS** | 4 | `TDS` ppm | Temperature-compensated |
+
+### 1-Wire (3 sockets)
+
+| Part | ID | Sends | Notes |
+|---|---|---|---|
+| **DHT11** | 23 | `temp` °C, `hum` % | |
+| **DHT22** | 7 | `temp` °C, `hum` % | |
+| **DS18B20** | 8 | `temp` °C | Several probes can share one socket |
+| **SPF_ANEMOMETER** | 30 | `wind_spd` km/h | SparkFun weather kit, pulses counted over 5 s |
+
+### Extra
+
+| Part | ID | Sends | Notes |
+|---|---|---|---|
+| **Battery** | 12 | `Battery` V | Read on the board, sent by every board |
+| **Servo** | 14 | `angle` ° | Control logic not implemented yet |
+| **WS2812** | 13 | `LED` | Control logic not implemented yet |
+
+### Keys and sockets
+
+When two parts send the same kind of reading, the repeats are numbered `temp`, `temp1`,
+`temp2`, in the order the board reads its sockets: battery, I2C, 1-Wire, analog, I2C 5V,
+extra.
+
+From 1.98 the numbers come from the configured sockets, not from the readings that
+arrived. If a part fails to read, its key is missing from that upload and the other parts
+keep theirs. Before, they moved up onto its name. A board whose parts all read sends the
+same keys as before.
+
+**Layout.** The board tells the kits site which part is on which socket, as
+`[ID, port]` pairs. A port is one byte: `0x08`–`0x7F` is an I2C address, and
+`0x80 + (connector << 4 | socket)` a numbered socket (connector 0 = analog, 1 = 1-Wire,
+2 = I2C 5V, 3 = extra). It is sent after power-on and after the sockets change:
+
+- Wi-Fi: a `_layout` field in an upload, also sent when the site replies `X-Layout: wanted`.
+- LoRa: its own uplink on fport 2, and once a day: `0x4D`, the firmware version as two
+  bytes (`1, 98`), then the pairs.
+
+**LoRa readings** (fport 1, decoded by [`TTN_JS/ttn_encoder.js`](TTN_JS/ttn_encoder.js)):
+a type byte per value, then the value. For a repeated kind the type byte has `0x80` set and
+the value's number follows (`1` for `temp1`). Boards without repeats send the same bytes
+as before.
 
 ### ADS1115 — analog sensor expansion
 

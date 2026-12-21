@@ -101,7 +101,8 @@ void lora_sendData(void)
    Serial.println(" };\n");
 
    // https://github.com/thesolarnomad/lora-serialization
-   // Decoder: TTN_JS/ttn_encoder.js
+   // Decoder: TTN_JS/ttn_encoder.js. Repeated kinds set 0x80 on the type byte
+   // and send their index next (temp1 = 1).
 
    LoraMessage message;
 
@@ -118,7 +119,11 @@ void lora_sendData(void)
             continue;
 
          const uint8_t type = static_cast<uint8_t>(measurement.valueOrder);
-         message.addUint8(type);
+         const bool withIndex = measurement.repeated;
+
+         message.addUint8(withIndex ? (type | LORA_INDEX_FLAG) : type);
+         if (withIndex)
+            message.addUint8(measurement.index);
 
          const double value = measurement.value;
          switch (encoding)
@@ -139,8 +144,8 @@ void lora_sendData(void)
             break;
          }
 
-         Serial.printf("%s: #%u Value: %.2f\n", measurement.data_name.c_str(),
-                       (unsigned)type, value);
+         Serial.printf("%s: #%u%s Value: %.2f\n", measurement.data_name.c_str(),
+                       (unsigned)type, withIndex ? " (indexed)" : "", value);
       }
    }
 
@@ -203,6 +208,26 @@ LoraEncoding loraEncodingFor(ValueOrder valueOrder)
       // unknown to the decoder: a type byte without a value breaks the rest
       return LORA_NONE;
    }
+}
+
+bool loraLayoutPending = false;
+bool loraLayoutInFlight = false;
+bool loraLayoutDone = false;
+
+bool lora_sendLayout(const uint8_t *bytes, uint8_t length)
+{
+   // fport 2: the site reads it as a layout (first byte 0x4D), never as readings.
+   // LMIC refuses it while another uplink is queued or in progress.
+   const lmic_tx_error_t result = LMIC_setTxData2(2, (xref2u1_t)bytes, length, 0);
+   if (result != LMIC_ERROR_SUCCESS)
+   {
+      Serial.printf("Layout not queued (LMIC error %d), trying again\n", (int)result);
+      return false;
+   }
+
+   loraLayoutInFlight = true;
+   Serial.printf("Layout queued on fport 2 (%u bytes)\n", (unsigned)length);
+   return true;
 }
 
 void convertTo_LSB_EUI(String input, uint8_t *output)
@@ -356,7 +381,13 @@ void onEvent(ev_t ev)
          Serial.print(LMIC.dataLen);
          Serial.println(F(" bytes of payload"));
       }
-      if (!userWakeup)
+      if (loraLayoutInFlight)
+      {
+         loraLayoutInFlight = false;
+         loraLayoutDone = true;
+      }
+      // A layout still to go keeps the board awake for one more uplink.
+      if (!userWakeup && !loraLayoutPending)
       {
          gotoSleep = true;
       }

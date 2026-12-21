@@ -40,7 +40,8 @@ curl https://kits.teleagriculture.org/api/kits/1001/temp/measurements
 > `GET https://kits.teleagriculture.org/api/public/kits`
 
 Returns every kit its owner has published, 30 per page, oldest first. Each kit
-lists the names and units of its sensors. Readings are not included.
+lists its sensors, with the fields described in [Sensor fields](#sensor-fields).
+Readings are not included.
 
 `coordinates` is only as precise as the owner chose to publish. `precision`
 names the level and `precision_m` gives it roughly in metres. For a kit that
@@ -67,8 +68,17 @@ interval. That interval is 24 hours unless the owner set another.
       "is_active": true,
       "last_measurement_at": "2026-09-09T14:45:25.000000Z",
       "sensors": [
-        { "name": "temp", "unit": "celcius" },
-        { "name": "hum", "unit": "%" }
+        {
+          "name": "temp",
+          "unit": "celcius",
+          "model": "BME_280",
+          "label": "Air temperature",
+          "quantity": "temperature",
+          "medium": "air",
+          "place": null,
+          "aliases": [],
+          "port": null
+        }
       ]
     }
   ],
@@ -130,8 +140,16 @@ member of it.
       {
         "id": 1,
         "name": "hum",
+        "label": "Humidity",
+        "quantity": "humidity",
+        "medium": "air",
+        "place": null,
+        "aliases": [],
+        "port": null,
         "group": "Air",
         "unit": "%",
+        "model": "BME_280",
+        "connector_type": "I2C",
         "latest_measurement": {
           "created_at": "2026-09-09T14:45:25.000000Z",
           "value": 34.14
@@ -143,12 +161,45 @@ member of it.
 }
 ```
 
+### Sensor fields
+
+| Field | What it is |
+| --- | --- |
+| `name` | The sensor's key: the name its readings arrive under, and the `[SENSOR_NAME]` in the URLs below. Use it to identify a sensor. |
+| `label` | What the kit page calls it, such as `Air temperature`, `CO` or `Air temperature · Inside`. Gases use their formula and water-quality readings their usual abbreviation. For display only: it changes when the owner edits the sensor. |
+| `full_label` | The same with the reading's full name, such as `Carbon monoxide (CO)`. Equal to `label` for readings without a short form. |
+| `quantity` | What it measures, as a fixed word from the list below. `null` for a sensor the app does not recognise. |
+| `medium` | Where the reading is taken: `air`, `soil`, `water` or `board` (the kit itself, such as its battery). `null` when the owner has not said. |
+| `place` | The owner's own words for where it is, used to tell two of a kind apart. Often `null`. |
+| `aliases` | Older keys this sensor also answers to, in readings and in URLs. |
+| `port` | Which socket it is on. Always `null` for now. |
+| `model` | The part the readings come from, such as `BME_280`, or `null`. |
+
+To find, say, a kit's soil temperature in a script, select the sensor by
+`quantity` and `medium` rather than by `label`. A kit can have two sensors of
+the same kind, named `temp` and `temp1`. Older board firmware numbered them in
+the order they arrived, so the numbers could swap when one failed to read;
+newer firmware numbers them by socket, so they stay put. Either way, `place`
+says which is which.
+
+`quantity` is one of: `temperature`, `humidity`, `pressure`, `altitude`,
+`moisture`, `water_level`, `water_pressure`, `illuminance`, `ambient_light`,
+`light_intensity`, `uv_intensity`, `uv_index`, `red`, `green`, `blue`, `clear`,
+`dissolved_solids`, `dissolved_oxygen`, `conductivity`, `ph`, `redox_potential`,
+`nitrate`, `nitrite`, `general_hardness`, `carbonate_hardness`, `chlorine`,
+`co2`, `carbon_monoxide`, `nitrogen_dioxide`, `ammonia`, `propane`, `butane`,
+`methane`, `hydrogen`, `ethanol`, `gas_resistance`, `flame`, `sound_level`,
+`wind_direction`, `wind_speed`, `heart_rate`, `acceleration_x`,
+`acceleration_y`, `acceleration_z`, `battery_voltage`, `led_state`,
+`servo_angle`.
+
 ## A sensor's history
 
 > `GET https://kits.teleagriculture.org/api/kits/[KIT_ID]/[SENSOR_NAME]/measurements`
 >
-> `[SENSOR_NAME]` is the sensor's name as the kit shows it, for example `temp`
-> or `CO`. Upper and lower case are treated the same.
+> `[SENSOR_NAME]` is the sensor's `name`, for example `temp` or `CO`. Upper and
+> lower case are treated the same. One of its `aliases` works too, so a script
+> written against an older key keeps working after the board changes it.
 
 Returns the newest readings first, 30 per page. `page[size]` can ask for fewer.
 Asking for more than 30 still returns 30.
@@ -237,6 +288,26 @@ curl -X POST "https://kits.teleagriculture.org/api/kits/1001/measurements" \
   -H "Content-Type: application/json" \
   -d '{"temp": 21.5, "hum": 48}'
 ```
+
+**What is plugged in where.** A device can add a `_layout` field saying what
+each key measures. The app keeps the latest one for the kit, and never stores
+it as a reading.
+
+```json
+{
+  "soil_t": 14.2,
+  "_layout": [
+    { "key": "soil_t", "quantity": "temperature", "medium": "soil", "unit": "celcius" }
+  ]
+}
+```
+
+Each entry needs `key` and a `quantity` from the [list above](#sensor-fields).
+`medium`, `unit`, `model` and `label` are optional. Send it when the device
+starts or its sensors change, not with every reading. When the app holds no
+layout for the kit, it adds the header `X-Layout: wanted` to its `204` reply.
+The TeleAgriCulture board sends its layout in a compact form of its own,
+described in the firmware's [README](../README.md#keys-and-sockets).
 
 | Status | Meaning |
 | --- | --- |

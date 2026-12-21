@@ -1,8 +1,19 @@
+/*
+ * TeleAgriCulture board uplinks. Install the same decoder in every TAC application.
+ *
+ * fport 1, readings: a type byte (ValueOrder) per value, then the value.
+ * Type byte with 0x80 set: an index byte follows (0 = temp, 1 = temp1).
+ * fport 2, layout (0x4D ...): read by the kits site, decodes to no readings.
+ */
 function decodeUplink(input) {
   let b = input.bytes || [];
   let output = {};
   let count = {};
   let warnings = [];
+
+  if (input.fPort === 2 && b.length > 0 && b[0] === 0x4d) {
+    return { data: {}, warnings: [], errors: [] };
+  }
 
   function safeSlice(arr, n) {
     if (arr.length < n) {
@@ -167,6 +178,16 @@ function decodeUplink(input) {
     b = res[1];
 
     let von = idBytes[0];
+    let index = null;
+
+    if (von & 0x80) {
+      von = von & 0x7f;
+      res = safeSlice(b, 1);
+      if (!res) break;
+      index = res[0][0];
+      b = res[1];
+    }
+
     let vo = valueOrders[von];
 
     if (!vo) {
@@ -186,6 +207,13 @@ function decodeUplink(input) {
 
     // Round value to meaningful decimal places
     v = roundToMeaningful(v, vo.data_name);
+
+    if (index !== null) {
+      // The board's own number: temp, temp1, temp2.
+      output[vo.data_name + (index > 0 ? index : "")] = v;
+      count[vo.data_name] = Math.max(count[vo.data_name] || 0, index + 1);
+      continue;
+    }
 
     if (vo.data_name in count) {
       output[vo.data_name + count[vo.data_name]] = v;

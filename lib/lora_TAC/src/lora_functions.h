@@ -78,7 +78,16 @@ enum LoraEncoding : uint8_t
    LORA_UINT16,
    LORA_RAWFLOAT
 };
+// Set on a type byte when the value's index byte follows it.
+#define LORA_INDEX_FLAG 0x80
 LoraEncoding loraEncodingFor(ValueOrder valueOrder);
+
+// Layout uplink on fport 2 (sensor_identity.hpp): pending, queued, sent.
+// lora_sendLayout() returns false while LMIC is busy: try again later.
+extern bool loraLayoutPending;
+extern bool loraLayoutInFlight;
+extern bool loraLayoutDone;
+bool lora_sendLayout(const uint8_t *bytes, uint8_t length);
 
 void convertTo_LSB_EUI(String input, uint8_t *output);
 void convertTo_MSB_APPKEY(String input, uint8_t *output);

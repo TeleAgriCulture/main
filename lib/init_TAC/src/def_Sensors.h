@@ -40,6 +40,8 @@ public:
   ValueOrder valueOrder;
   String unit;
   String data_name;
+  uint8_t index = 0;     // number among values of its kind (temp1 = 1)
+  bool repeated = false; // another configured part sends this kind
 };
 
 class Sensor {
@@ -51,6 +53,7 @@ public:
   Measurement measurements[8];
   int addr_num;
   String possible_i2c_add[4];
+  uint8_t port; // layout port byte of its socket, 0 = none
 
   Sensor();
   Sensor(const Sensor &s);
