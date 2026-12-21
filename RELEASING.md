@@ -1,0 +1,37 @@
+# Releasing firmware
+
+A release is a git tag plus a GitHub release with the seven region binaries.
+The kits site reads the latest published release (not drafts or pre-releases)
+and shows "update available" on kits running an older version.
+
+Every build that goes to boards gets a new version number, even a small fix.
+
+## Version numbers
+
+`TAC_VERSION` in `platformio.ini` is `major.minor` with a two-digit minor
+(`1.98`, `1.99`, `2.00`), major 0–255. The LoRa layout sends it as two bytes
+and the site compares the parts as numbers.
+
+## Steps
+
+1. Set `TAC_VERSION` in `platformio.ini`, and the version mentions in
+   `README.md`, `Docu/setup.md` and `Docu/dev_docu.md`.
+2. Run `python build_firmware.py`. It builds all seven regions into `Firmware/`
+   (`firmware_EU_868_v1_98.bin` and so on), replacing the previous files.
+3. Commit the version change and the binaries, tag the commit `v<version>`
+   (for example `v1.98`), and push both.
+4. Create the GitHub release from the tag, with the binaries and checksums:
+
+   ```bash
+   (cd Firmware && sha256sum firmware_*_v1_98.bin) > SHA256SUMS.txt
+   gh release create v1.98 Firmware/*_v1_98.bin SHA256SUMS.txt \
+     --title "Firmware 1.98" --notes-file notes.md --draft
+   ```
+
+   Publish it once reviewed. The site picks it up within the hour.
+
+## When the message format changes
+
+Before boards get the new firmware, install the current `TTN_JS/ttn_encoder.js`
+as the payload formatter in each TTN application (`tac`, `tac-us`, `tac-asia`),
+and check that the kits site reads the new format.
