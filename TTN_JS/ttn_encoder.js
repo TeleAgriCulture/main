@@ -152,7 +152,11 @@ function decodeUplink(input) {
     { data_name: "clear", encoding: "uint16" },
     { data_name: "wind_dir", encoding: "uint16" },
     { data_name: "wind_spd", encoding: "rawfloat" },
-    { data_name: "BPM", encoding: "uint16" }
+    { data_name: "BPM", encoding: "uint16" },
+    { data_name: "acc_x", encoding: "rawfloat" },
+    { data_name: "acc_y", encoding: "rawfloat" },
+    { data_name: "acc_z", encoding: "rawfloat" },
+    { data_name: "flame", encoding: "temp" }
   ];
 
   while (b.length > 0) {

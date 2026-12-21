@@ -117,6 +117,8 @@ ValueOrder getValueOrderFromString(String str)
     return ACC_Y;
   if (str == "ACC_Z")
     return ACC_Z;
+  if (str == "FLAME")
+    return FLAME_V;
 
   return NOT;
 }
@@ -348,7 +350,7 @@ const char *proto_sensors = R"([
       },
       {
         "value": 5,
-        "valueOrder": "C2H5oHv",
+        "valueOrder": "C2H5OHv",
         "unit": "ppm",
         "data_name": "C2H5OH"
       }
@@ -571,7 +573,7 @@ const char *proto_sensors = R"([
     "measurements": [
       {
         "value": 0.2,
-        "valueOrder": "VOLT",
+        "valueOrder": "FLAME",
         "unit": "V",
         "data_name": "flame"
       }

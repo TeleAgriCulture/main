@@ -20,7 +20,8 @@ enum ValueOrder {
   MV, MGL, MSCM, PH, DBA, DEPTH, UV_I, RGB, ANGLE, KOHM,
   RED_v, GREEN_v, BLUE_v, CLEAR_v,
   DIRECTION, SPEED, BPM,
-  ACC_X, ACC_Y, ACC_Z
+  ACC_X, ACC_Y, ACC_Z,
+  FLAME_V // DFR flame: was sent as VOLT, which LoRa decoded as Battery
 };
 
 enum SensorsImplemented {

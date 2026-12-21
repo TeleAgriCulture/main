@@ -69,6 +69,17 @@ void os_getDevKey(u1_t *buf);
 
 void lora_sendData(void);
 
+// How a kind of value is packed in a LoRa uplink (TTN_JS/ttn_encoder.js).
+enum LoraEncoding : uint8_t
+{
+   LORA_NONE,
+   LORA_TEMPERATURE, // int16 / 100
+   LORA_HUMIDITY,    // uint16 / 100
+   LORA_UINT16,
+   LORA_RAWFLOAT
+};
+LoraEncoding loraEncodingFor(ValueOrder valueOrder);
+
 void convertTo_LSB_EUI(String input, uint8_t *output);
 void convertTo_MSB_APPKEY(String input, uint8_t *output);
 

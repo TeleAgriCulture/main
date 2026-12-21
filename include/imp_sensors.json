@@ -224,7 +224,7 @@
       },
       {
         "value": 5,
-        "valueOrder": "C2H5oHv",
+        "valueOrder": "C2H5OHv",
         "unit": "ppm",
         "data_name": "C2H5OH"
       }
@@ -447,7 +447,7 @@
     "measurements": [
       {
         "value": 0.2,
-        "valueOrder": "VOLT",
+        "valueOrder": "FLAME",
         "unit": "V",
         "data_name": "flame"
       }

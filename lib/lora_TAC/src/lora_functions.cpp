@@ -101,314 +101,46 @@ void lora_sendData(void)
    Serial.println(" };\n");
 
    // https://github.com/thesolarnomad/lora-serialization
-   // JS decoder example online
+   // Decoder: TTN_JS/ttn_encoder.js
 
    LoraMessage message;
 
    for (int i = 0; i < sensorVector.size(); ++i)
    {
-      for (int j = 0; j < sensorVector[i].returnCount; j++)
+      const Sensor &sensor = sensorVector[i];
+
+      for (int j = 0; j < sensor.returnCount && j < MEASURMENT_NUM; j++)
       {
-         int k = static_cast<uint8_t>((sensorVector[i].measurements[j].valueOrder));
+         const Measurement &measurement = sensor.measurements[j];
+         const LoraEncoding encoding = loraEncodingFor(measurement.valueOrder);
 
-         if (!isnan(sensorVector[i].measurements[j].value))
+         if (isnan(measurement.value) || encoding == LORA_NONE)
+            continue;
+
+         const uint8_t type = static_cast<uint8_t>(measurement.valueOrder);
+         message.addUint8(type);
+
+         const double value = measurement.value;
+         switch (encoding)
          {
-            message.addUint8(k);
-
-            switch (k) // send Measurment values as different packeges
-            {
-            case VOLT:
-               message.addTemperature(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            case TEMP:
-               message.addTemperature(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            case HUMIDITY:
-               message.addHumidity(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            case PRESSURE:
-               message.addRawFloat(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            case DISTANCE:
-               message.addTemperature(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            case TDSv:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case MOIS:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case LUX:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case AMBIENT:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case H2v:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case COv:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case CO2v:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case NO2v:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case NH3v:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case C4H10v:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case C3H8v:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case CH4v:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case C2H5OHv:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case ALTITUDE:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case MV:
-               message.addRawFloat(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            case MGL:
-               message.addTemperature(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            case MSCM:
-               message.addTemperature(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            case PH:
-               message.addTemperature(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            case DBA:
-               message.addTemperature(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            case DEPTH:
-               message.addRawFloat(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            case UV_I:
-               message.addTemperature(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            case ANGLE:
-               message.addTemperature(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            case KOHM:
-               message.addRawFloat(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            case RED_v:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case GREEN_v:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case BLUE_v:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case CLEAR_v:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case DIRECTION:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case SPEED:
-               message.addRawFloat(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            case BPM:
-               message.addUint16(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<uint16_t>(round(sensorVector[i].measurements[j].value)));
-               break;
-            case ACC_X:
-            case ACC_Y:
-            case ACC_Z:
-               message.addRawFloat(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               Serial.print(sensorVector[i].measurements[j].data_name);
-               Serial.print(": #");
-               Serial.print(k);
-               Serial.print(" Value: ");
-               Serial.println(static_cast<float>(round(sensorVector[i].measurements[j].value * 100) / 100.0));
-               break;
-            }
+         case LORA_TEMPERATURE:
+            message.addTemperature(static_cast<float>(round(value * 100) / 100.0));
+            break;
+         case LORA_HUMIDITY:
+            message.addHumidity(static_cast<float>(round(value * 100) / 100.0));
+            break;
+         case LORA_UINT16:
+            message.addUint16(static_cast<uint16_t>(round(value)));
+            break;
+         case LORA_RAWFLOAT:
+            message.addRawFloat(static_cast<float>(round(value * 100) / 100.0));
+            break;
+         default:
+            break;
          }
+
+         Serial.printf("%s: #%u Value: %.2f\n", measurement.data_name.c_str(),
+                       (unsigned)type, value);
       }
    }
 
@@ -416,6 +148,60 @@ void lora_sendData(void)
    {
       Serial.println("\nSend Lora Data: ");
       do_send(message);
+   }
+}
+
+LoraEncoding loraEncodingFor(ValueOrder valueOrder)
+{
+   switch (valueOrder)
+   {
+   case VOLT:
+   case TEMP:
+   case DISTANCE:
+   case MGL:
+   case MSCM:
+   case PH:
+   case DBA:
+   case UV_I:
+   case ANGLE:
+   case FLAME_V:
+      return LORA_TEMPERATURE;
+   case HUMIDITY:
+      return LORA_HUMIDITY;
+   case TDSv:
+   case MOIS:
+   case LUX:
+   case AMBIENT:
+   case H2v:
+   case COv:
+   case CO2v:
+   case NO2v:
+   case NH3v:
+   case C4H10v:
+   case C3H8v:
+   case CH4v:
+   case C2H5OHv:
+   case ALTITUDE:
+   case RGB:
+   case RED_v:
+   case GREEN_v:
+   case BLUE_v:
+   case CLEAR_v:
+   case DIRECTION:
+   case BPM:
+      return LORA_UINT16;
+   case PRESSURE:
+   case MV:
+   case DEPTH:
+   case KOHM:
+   case SPEED:
+   case ACC_X:
+   case ACC_Y:
+   case ACC_Z:
+      return LORA_RAWFLOAT;
+   default:
+      // unknown to the decoder: a type byte without a value breaks the rest
+      return LORA_NONE;
    }
 }
 
