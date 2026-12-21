@@ -82,6 +82,10 @@
 #include "osc_support.h"
 #include "esp_task_wdt.h"
 
+#ifndef TAC_REGION // set per region env in platformio.ini
+#define TAC_REGION "EU"
+#endif
+
 #define DEBUG_PRINT false // full debug print
 #define DOUBLERESETDETECTOR_DEBUG true
 
@@ -571,6 +575,8 @@ void wifi_sendData(void)
 
    https.addHeader("Content-Type", "application/json");
    https.addHeader("Authorization", api_Bearer);
+   https.addHeader("X-Firmware", TAC_VERSION " " TAC_REGION);
+   LOGI("X-Firmware: %s", TAC_VERSION " " TAC_REGION);
 
    https.setTimeout(5000);
 

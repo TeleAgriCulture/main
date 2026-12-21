@@ -414,6 +414,9 @@ same keys as before.
 - LoRa: its own uplink on fport 2, and once a day: `0x4D`, the firmware version as two
   bytes (`1, 98`), then the pairs.
 
+**Firmware version.** Every Wi-Fi upload carries `X-Firmware: <version> <region>`, for
+example `1.98 EU`. `TAC_REGION` is set per env in `platformio.ini`.
+
 **LoRa readings** (fport 1, decoded by [`TTN_JS/ttn_encoder.js`](TTN_JS/ttn_encoder.js)):
 a type byte per value, then the value. For a repeated kind the type byte has `0x80` set and
 the value's number follows (`1` for `temp1`). Boards without repeats send the same bytes
