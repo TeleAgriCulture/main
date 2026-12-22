@@ -257,7 +257,7 @@ def resolve_env(region, override):
     return env
 
 
-def render_header(board):
+def render_header(board, destination=HEADER_PATH):
     if not TEMPLATE_PATH.exists():
         sys.exit(f"ERROR: template not found: {TEMPLATE_PATH}")
     text = TEMPLATE_PATH.read_text(encoding="utf-8")
@@ -285,7 +285,7 @@ def render_header(board):
     if leftover:
         sys.exit(f"ERROR: unreplaced placeholder(s) remain: {leftover}")
 
-    HEADER_PATH.write_text(text, encoding="utf-8")
+    destination.write_text(text, encoding="utf-8")
 
 
 def main():
@@ -331,15 +331,10 @@ def main():
     render_header(board)
     print(f"   Wrote  : {HEADER_PATH.relative_to(ROOT)}")
 
-    # A board flash bakes in real credentials - do NOT let copyFirmware.py
-    # overwrite the credential-free release binaries in Firmware/.
-    child_env = os.environ.copy()
-    child_env["TAC_SKIP_RELEASE_COPY"] = "1"
-
     def run_pio(cmd):
         print(f"-- running: {' '.join(cmd)}")
         try:
-            return subprocess.run(cmd, env=child_env).returncode
+            return subprocess.run(cmd).returncode
         except FileNotFoundError:
             sys.exit("ERROR: 'pio' not found. Run from a terminal where PlatformIO is on PATH "
                      "(or use the PlatformIO IDE terminal).")

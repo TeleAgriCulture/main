@@ -17,14 +17,15 @@ and the site compares the parts as numbers.
 1. Set `TAC_VERSION` in `platformio.ini`, and the version mentions in
    `README.md`, `Docu/setup.md` and `Docu/dev_docu.md`.
 2. Run `python build_firmware.py`. It builds all seven regions into `Firmware/`
-   (`firmware_EU_868_v2_00.bin` and so on), replacing the previous files.
+   and generates a versioned checksum file. Run `python build_firmware.py --verify`
+   to check all seven files against their expected region, version, credential
+   placeholders and SHA-256 checksums. Only a full build refreshes the checksums.
 3. Commit the version change and the binaries, tag the commit `v<version>`
    (for example `v2.00`), and push both.
 4. Create the GitHub release from the tag, with the binaries and checksums:
 
    ```bash
-   (cd Firmware && sha256sum firmware_*_v2_00.bin) > SHA256SUMS.txt
-   gh release create v2.00 Firmware/*_v2_00.bin SHA256SUMS.txt \
+   gh release create v2.00 Firmware/*_v2_00.bin Firmware/SHA256SUMS_v2_00.txt \
      --title "Firmware 2.00" --notes-file notes.md --draft
    ```
 

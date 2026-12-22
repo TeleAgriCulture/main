@@ -2,8 +2,7 @@
 """
 build_firmware.py - Build credential-free release firmware, one binary per LoRa region.
 
-It renders a GENERIC board_credentials.h (no board's credentials baked in),
-then builds each region environment. copyFirmware.py drops the result into
+Builds in a temporary project with generic credentials and exports to
 Firmware/firmware_<region>_v<version>.bin.
 
 Use flash_board.py instead when you want to flash a specific board with its
@@ -16,7 +15,13 @@ Usage:
 """
 
 import argparse
+import configparser
+import hashlib
 import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
 import subprocess
 import sys
 
@@ -36,44 +41,102 @@ GENERIC_BOARD = {
 }
 
 
+OUTPUT = fb.ROOT / "Firmware"
+
+
+def release_plan():
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(fb.ROOT / "platformio.ini", encoding="utf-8")
+    flags = config["env:esp32-s3-devkitc-1"]["build_flags"]
+    match = re.search(r'TAC_VERSION="(\d{1,3}\.\d{2})"', flags)
+    if not match or int(match[1].split(".")[0]) > 255:
+        sys.exit("Invalid TAC_VERSION in platformio.ini")
+    version = match[1]
+    names = {}
+    for region in ALL_REGIONS:
+        flags = config["env:" + region]["build_flags"]
+        freq = re.search(r'CUSTOM_LORA_FQZ="([A-Z/]+) (\d+) MHz"', flags)
+        if not freq or f'TAC_REGION="{region}"' not in flags:
+            sys.exit(f"Invalid region flags for {region}")
+        label = freq[1].replace("/", "_")
+        names[region] = f"firmware_{label}_{freq[2]}_v{version.replace('.', '_')}.bin"
+    if len(set(names.values())) != len(names):
+        sys.exit("Duplicate release filenames")
+    return version, names
+
+
+def check_binary(path, version, region):
+    data = path.read_bytes()
+    markers = [f"{version} {region}", GENERIC_BOARD["api_key"], GENERIC_BOARD["appkey"]]
+    if not data.startswith(b"\xe9") or any(m.encode() + b"\0" not in data for m in markers):
+        sys.exit(f"{path.name}: expected generic ESP32 firmware {version} {region}")
+    print(f"{region}: {path.name} ({len(data)} bytes)")
+    return hashlib.sha256(data).hexdigest()
+
+
+def build(project, regions, version, names):
+    shutil.copyfile(fb.ROOT / "platformio.ini", project / "platformio.ini")
+    for folder in ("include", "src", "lib", "data"):
+        shutil.copytree(fb.ROOT / folder, project / folder,
+                        ignore=shutil.ignore_patterns("board_credentials.h", "Boards_List*.csv"))
+    fb.render_header(GENERIC_BOARD, project / "include" / "board_credentials.h")
+    env = os.environ.copy()
+    env["PLATFORMIO_BUILD_DIR"] = str(project / ".pio/build")
+    env.setdefault("PLATFORMIO_LIBDEPS_DIR", str(fb.ROOT / ".pio/libdeps"))
+    for region in regions:
+        subprocess.run(["pio", "run", "-e", region], cwd=project, env=env, check=True)
+        binary = project / ".pio/build" / region / "firmware.bin"
+        check_binary(binary, version, region)
+        binary.rename(project / names[region])
+
+    # Publish only after all requested builds have passed.
+    OUTPUT.mkdir(exist_ok=True)
+    for region in regions:
+        (project / names[region]).replace(OUTPUT / names[region])
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Build credential-free release firmware per LoRa region.")
-    ap.add_argument("regions", nargs="*", help=f"Regions to build. Default: {' '.join(ALL_REGIONS)}")
-    ap.add_argument("--dry-run", action="store_true", help="Show the plan without rendering or building.")
+    ap = argparse.ArgumentParser(description="Build or verify generic release firmware.")
+    ap.add_argument("regions", nargs="*", help="Default: all seven regions")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="Show the plan without writing files")
+    mode.add_argument("--verify", action="store_true", help="Check all existing binaries and checksums")
     args = ap.parse_args()
-
-    regions = [r.upper() for r in args.regions] or list(ALL_REGIONS)
-    unknown = [r for r in regions if r not in ALL_REGIONS]
-    if unknown:
-        sys.exit(f"ERROR: unknown region(s): {', '.join(unknown)}. Valid: {', '.join(ALL_REGIONS)}")
-
-    print("== Release build (generic, NO credentials) ==")
-    print(f"   Regions: {', '.join(regions)}")
-    print(f"   boardID: {GENERIC_BOARD['kit_id']}  (API key = placeholder)")
-
+    regions = list(dict.fromkeys(r.upper() for r in args.regions)) or ALL_REGIONS
+    if set(regions) - set(ALL_REGIONS) or (args.verify and args.regions):
+        ap.error(f"Choose from {ALL_REGIONS} or use --verify without regions")
+    version, names = release_plan()
+    manifest = OUTPUT / f"SHA256SUMS_v{version.replace('.', '_')}.txt"
+    print(f"Firmware {version}: {', '.join(regions)}")
     if args.dry_run:
-        print("-- dry-run: would render generic header and build each region --")
+        for region in regions:
+            print(region, names[region])
         return
 
-    fb.render_header(GENERIC_BOARD)
-    print(f"   Wrote generic {fb.HEADER_PATH.relative_to(fb.ROOT)}")
+    if not args.verify:
+        work = fb.ROOT / ".pio"
+        work.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=work) as tmp:
+            build(Path(tmp), regions, version, names)
 
-    failures = []
-    for region in regions:
-        cmd = ["pio", "run", "-e", region]
-        print(f"\n-- running: {' '.join(cmd)}")
-        try:
-            result = subprocess.run(cmd)
-        except FileNotFoundError:
-            sys.exit("ERROR: 'pio' not found. Run from a terminal where PlatformIO is on PATH "
-                     "(or use the PlatformIO IDE terminal).")
-        if result.returncode != 0:
-            failures.append(region)
+    if set(regions) != set(ALL_REGIONS):
+        print("Partial build. Only a full build updates the checksum file.")
+        return
 
-    print("\n== Done ==")
-    if failures:
-        sys.exit(f"FAILED regions: {', '.join(failures)}")
-    print(f"Built {len(regions)} region(s). Binaries in Firmware/.")
+    lines = []
+    for region, name in sorted(names.items(), key=lambda item: item[1]):
+        if not (OUTPUT / name).is_file():
+            sys.exit(f"Missing {name}")
+        digest = check_binary(OUTPUT / name, version, region)
+        lines.append(f"{digest}  {name}\n")
+    checksums = "".join(lines)
+    if args.verify:
+        if not manifest.exists() or manifest.read_text() != checksums:
+            sys.exit(f"Checksum mismatch or missing {manifest.name}")
+        print("All checksums verified.")
+    else:
+        manifest.write_text(checksums, encoding="ascii")
+        print(f"Wrote {manifest.name}")
 
 
 if __name__ == "__main__":

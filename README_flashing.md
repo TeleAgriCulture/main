@@ -166,6 +166,6 @@ fresh setup.
 - Region → environment mapping lives in [`platformio.ini`](platformio.ini)
   (`[env:EU]`, `[env:US]`, …) and in `flash_board.py`.
 - `board_credentials.h` and `Boards_List.csv` are intentionally git-ignored.
-- A board flash sets `TAC_SKIP_RELEASE_COPY=1`, so it does **not** overwrite the
-  credential-free release binaries in `Firmware/`. For clean public release
+- Board flashes and plain PlatformIO builds leave the
+  credential-free release binaries in `Firmware/` unchanged. For clean public release
   firmware, use `build_firmware.py` (see [`README_credentials.md`](README_credentials.md)).

@@ -82,19 +82,14 @@ python build_firmware.py EU US       # only selected regions
 python build_firmware.py --dry-run   # show the plan, build nothing
 ```
 
-This renders a **generic** `board_credentials.h` (boardID 1000, placeholder API
-key, zeroed OTAA keys), then builds each region. `copyFirmware.py` writes the
-results to `Firmware/firmware_<region>_v<version>.bin`.
+Only `build_firmware.py` exports binaries to `Firmware/`. Plain PlatformIO builds
+and board uploads leave that directory alone. Release builds use a temporary
+project with a generic header (board ID 1000, placeholder API key and zeroed
+OTAA keys). Your local `include/board_credentials.h` stays in place.
 
-How credentials are kept out of the release binaries:
-
-- `build_firmware.py` always renders the generic header first, so no real
-  credentials are ever compiled into the release firmware.
-- `flash_board.py` sets `TAC_SKIP_RELEASE_COPY=1`, so a board-specific flash
-  does **not** overwrite the binaries in `Firmware/`.
-- A plain `pio run -e <region>` still copies to `Firmware/` (unchanged) — but it
-  uses whatever credentials are currently in `board_credentials.h`, so use
-  `build_firmware.py` when you want a clean release.
+A full build writes versioned SHA-256 checksums for all seven regions. A partial
+build updates only the selected binaries. Before tagging, run a full build and
+use `python build_firmware.py --verify` to check the files without rebuilding.
 
 ## Notes
 
