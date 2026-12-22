@@ -164,7 +164,7 @@ SPI SD-card module that runs at **3.3 V** (this one works well:
 
 Pre-compiled firmware for **over-the-air (OTA) updates** — uploaded via *Board Setup*
 on the Config Portal — lives in the [`Firmware/`](Firmware) folder
-(current version **v1.97**).
+(current version **v2.00**).
 
 > **If you use LoRa, pick the firmware that matches your region / LoRa module.**
 > Each region has its own binary (`firmware_<region>_v<version>.bin`), because the
@@ -400,7 +400,7 @@ When two parts send the same kind of reading, the repeats are numbered `temp`, `
 `temp2`, in the order the board reads its sockets: battery, I2C, 1-Wire, analog, I2C 5V,
 extra.
 
-From 1.98 the numbers come from the configured sockets, not from the readings that
+From 2.00 the numbers come from the configured sockets, not from the readings that
 arrived. If a part fails to read, its key is missing from that upload and the other parts
 keep theirs. Before, they moved up onto its name. A board whose parts all read sends the
 same keys as before.
@@ -412,15 +412,18 @@ same keys as before.
 
 - Wi-Fi: a `_layout` field in an upload, also sent when the site replies `X-Layout: wanted`.
 - LoRa: its own uplink on fport 2, and once a day: `0x4D`, the firmware version as two
-  bytes (`1, 98`), then the pairs.
+  bytes (`2, 0`), then the pairs. After the readings complete, the board makes
+  at most one layout submission per cycle. If transmission has not started within
+  15 seconds, it defers the layout to the next cycle. Active transmissions finish
+  normally.
 
 **Firmware version.** Every Wi-Fi upload carries `X-Firmware: <version> <region>`, for
-example `1.98 EU`. `TAC_REGION` is set per env in `platformio.ini`.
+example `2.00 EU`. `TAC_REGION` is set per env in `platformio.ini`.
 
 **LoRa readings** (fport 1, decoded by [`TTN_JS/ttn_encoder.js`](TTN_JS/ttn_encoder.js)):
 a type byte per value, then the value. For a repeated kind the type byte has `0x80` set and
-the value's number follows (`1` for `temp1`). Boards without repeats send the same bytes
-as before.
+the value's number follows (`1` for `temp1`). Install the updated formatter in all TTN applications before deploying 2.00.
+It also accepts legacy reading packets.
 
 ### ADS1115 — analog sensor expansion
 

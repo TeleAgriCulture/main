@@ -1109,7 +1109,7 @@ void handleLoraLoop()
 {
    os_runloop_once(); // Run the LoRaWAN OS run loop
 
-   if (sendDataLoRa) // If it's time to send lora data
+   if (sendDataLoRa && layoutState == LayoutState::Idle) // If it's time to send lora data
    {
       sensorRead(); // Read sensor data
 
@@ -1118,32 +1118,51 @@ void handleLoraLoop()
 
       if (useSDCard)
       {
-         if (!SD.begin(SPI_CON_CS, *spi))
+         if (SD.begin(SPI_CON_CS, *spi))
          {
-            Serial.println("Card Mount Failed");
-            return;
+            SD_sendData();
+            saveDataSDCard = false;
          }
-         SD_sendData(); // Send data to SD Card
-
-         saveDataSDCard = false;
+         else
+            Serial.println("Card mount failed, continuing with LoRa");
       }
 
-      lora_sendData();
-
-      loraLayoutLength = loraLayoutIfDue(loraLayoutBytes, sizeof(loraLayoutBytes), loraLayoutHash);
-      loraLayoutPending = loraLayoutLength > 0;
+      if (lora_sendData())
+      {
+         loraLayoutLength = loraLayoutIfDue(loraLayoutBytes, sizeof(loraLayoutBytes), loraLayoutHash);
+         if (loraLayoutLength) layoutState = LayoutState::AfterReadings;
+      }
+      else if (!userWakeup)
+      {
+         // With no queued frame LMIC may never start joining or emit TXCOMPLETE.
+         if (useBattery && !loraJoined && !(LMIC.opmode & (OP_JOINING | OP_TXRXPEND | OP_TXDATA)))
+            enterDeepSleep((uint64_t)upload_interval * uS_TO_MIN_FACTOR);
+         gotoSleep = true;
+      }
    }
 
-   // Layout goes as its own uplink on fport 2 once the readings are out.
-   if (loraLayoutPending && loraJoined && LMIC_queryTxReady() &&
-       lora_sendLayout(loraLayoutBytes, loraLayoutLength))
+   // One optional uplink per cycle. Never cancel readings or active RX/TX.
+   constexpr uint32_t layoutWaitMs = 15000;
+   if ((layoutState == LayoutState::Ready || layoutState == LayoutState::Queued) &&
+       millis() - layoutReadyAt >= layoutWaitMs)
    {
-      loraLayoutPending = false;
+      if (layoutState == LayoutState::Queued) LMIC_clrTxData();
+      Serial.println("Layout deferred to next cycle");
+      layoutState = LayoutState::Idle;
+      if (!userWakeup) gotoSleep = true;
    }
-   if (loraLayoutDone)
+   else if (layoutState == LayoutState::Ready && loraJoined && LMIC_queryTxReady())
+   {
+      if (!lora_sendLayout(loraLayoutBytes, loraLayoutLength))
+      {
+         layoutState = LayoutState::Idle;
+         if (!userWakeup) gotoSleep = true;
+      }
+   }
+   else if (layoutState == LayoutState::Done)
    {
       markLayoutSent(loraLayoutHash);
-      loraLayoutDone = false;
+      layoutState = LayoutState::Idle;
    }
 
    if (loraJoinFailed && useDisplay)

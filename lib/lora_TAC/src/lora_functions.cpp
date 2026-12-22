@@ -62,7 +62,7 @@ void os_getDevKey(u1_t *buf)
    std::copy(app_key, app_key + 16, buf);
 }
 
-void lora_sendData(void)
+bool lora_sendData(void)
 {
    Serial.print("\nDEVEUI[8]={ ");
    for (int i = 0; i < 8; i++)
@@ -152,8 +152,9 @@ void lora_sendData(void)
    if (message.getLength() > 2)
    {
       Serial.println("\nSend Lora Data: ");
-      do_send(message);
+      return do_send(message);
    }
+   return false;
 }
 
 LoraEncoding loraEncodingFor(ValueOrder valueOrder)
@@ -210,22 +211,23 @@ LoraEncoding loraEncodingFor(ValueOrder valueOrder)
    }
 }
 
-bool loraLayoutPending = false;
-bool loraLayoutInFlight = false;
-bool loraLayoutDone = false;
+LayoutState layoutState = LayoutState::Idle;
+uint32_t layoutReadyAt = 0;
 
 bool lora_sendLayout(const uint8_t *bytes, uint8_t length)
 {
    // fport 2: the site reads it as a layout (first byte 0x4D), never as readings.
    // LMIC refuses it while another uplink is queued or in progress.
+   // LMIC may emit EV_TXSTART synchronously.
+   layoutState = LayoutState::Queued;
    const lmic_tx_error_t result = LMIC_setTxData2(2, (xref2u1_t)bytes, length, 0);
    if (result != LMIC_ERROR_SUCCESS)
    {
-      Serial.printf("Layout not queued (LMIC error %d), trying again\n", (int)result);
+      Serial.printf("Layout not queued (LMIC error %d), deferred to next cycle\n", (int)result);
       return false;
    }
 
-   loraLayoutInFlight = true;
+
    Serial.printf("Layout queued on fport 2 (%u bytes)\n", (unsigned)length);
    return true;
 }
@@ -381,13 +383,21 @@ void onEvent(ev_t ev)
          Serial.print(LMIC.dataLen);
          Serial.println(F(" bytes of payload"));
       }
-      if (loraLayoutInFlight)
+      // LMIC also emits EV_TXCOMPLETE when frame construction failed.
+      if (LMIC.txrxFlags & TXRX_LENERR)
       {
-         loraLayoutInFlight = false;
-         loraLayoutDone = true;
+         Serial.println("LoRa frame discarded (length error)");
+         layoutState = LayoutState::Idle;
       }
-      // A layout still to go keeps the board awake for one more uplink.
-      if (!userWakeup && !loraLayoutPending)
+      else if (layoutState == LayoutState::AfterReadings)
+      {
+         layoutReadyAt = millis();
+         layoutState = LayoutState::Ready;
+         break;
+      }
+      if (layoutState == LayoutState::Sending || layoutState == LayoutState::Queued)
+         layoutState = LayoutState::Done;
+      if (!userWakeup)
       {
          gotoSleep = true;
       }
@@ -417,9 +427,13 @@ void onEvent(ev_t ev)
        ||    break;
        */
    case EV_TXSTART:
+      if (layoutState == LayoutState::Queued)
+         layoutState = LayoutState::Sending;
       Serial.println(F("EV_TXSTART"));
       break;
    case EV_TXCANCELED:
+      layoutState = LayoutState::Idle;
+      if (!userWakeup) gotoSleep = true;
       Serial.println(F("EV_TXCANCELED"));
       break;
    case EV_RXSTART:
@@ -442,19 +456,18 @@ void onEvent(ev_t ev)
    }
 }
 
-void do_send(LoraMessage &message)
+bool do_send(LoraMessage &message)
 {
-   if (message.getLength() > 1)
+   // Check before LMIC converts the length to a single byte.
+   if (message.getLength() > (int)sizeof(LMIC.pendTxData))
    {
-      // Prepare upstream data transmission at the next possible time.
-      LMIC_setTxData2(1, message.getBytes(), message.getLength(), 0);
-#if DEBUG
-      Serial.println(F("Packet queued"));
-      Serial.print(F("Packet length: "));
-      Serial.println(message.getLength());
-      Serial.println();
-#endif
+      Serial.printf("Readings exceed LMIC buffer (%d bytes)\n", message.getLength());
+      return false;
    }
+   const auto result = LMIC_setTxData2(1, message.getBytes(), message.getLength(), 0);
+   if (result != LMIC_ERROR_SUCCESS)
+      Serial.printf("Readings not queued (LMIC error %d)\n", (int)result);
+   return result == LMIC_ERROR_SUCCESS;
 }
 
 void LoraWANPrintLMICOpmode(void)

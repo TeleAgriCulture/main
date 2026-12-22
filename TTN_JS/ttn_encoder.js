@@ -1,18 +1,22 @@
 /*
- * TeleAgriCulture board uplinks. Install the same decoder in every TAC application.
+ * TeleAgriCulture 2.00 and legacy reading uplinks. Install the same decoder in every TAC application.
  *
  * fport 1, readings: a type byte (ValueOrder) per value, then the value.
  * Type byte with 0x80 set: an index byte follows (0 = temp, 1 = temp1).
  * fport 2, layout (0x4D ...): read by the kits site, decodes to no readings.
  */
 function decodeUplink(input) {
-  let b = input.bytes || [];
-  let output = {};
-  let count = {};
-  let warnings = [];
+  var b = input.bytes || [];
+  var output = {};
+  var count = {};
+  var warnings = [];
 
-  if (input.fPort === 2 && b.length > 0 && b[0] === 0x4d) {
-    return { data: {}, warnings: [], errors: [] };
+  // The kits site parses the raw layout. Never emit it as a measurement.
+  if (input.fPort === 2) {
+    if (b.length < 3 || b[0] !== 0x4d || (b.length - 3) % 2 !== 0) {
+      warnings.push("Invalid TAC layout on FPort 2");
+    }
+    return { data: {}, warnings: warnings, errors: [] };
   }
 
   function safeSlice(arr, n) {
@@ -34,25 +38,8 @@ function decodeUplink(input) {
   function temperature(bytes) {
     if (!bytes || bytes.length !== 2) return null;
 
-    var isNegative = bytes[0] & 0x80;
-
-    var b =
-      ('00000000' + Number(bytes[0]).toString(2)).slice(-8) +
-      ('00000000' + Number(bytes[1]).toString(2)).slice(-8);
-
-    if (isNegative) {
-      var arr = b.split('').map(function (x) { return !Number(x); });
-      for (var i = arr.length - 1; i > 0; i--) {
-        arr[i] = !arr[i];
-        if (arr[i]) break;
-      }
-      b = arr.map(Number).join('');
-    }
-
-    var t = parseInt(b, 2);
-    if (isNegative) t = -t;
-
-    return t / 1e2;
+    var value = (bytes[0] << 8) | bytes[1];
+    return (value >= 0x8000 ? value - 0x10000 : value) / 100;
   }
 
   function humidity(bytes) {
@@ -86,7 +73,7 @@ function decodeUplink(input) {
   // Round value to appropriate decimal places based on measurement type
   function roundToMeaningful(value, dataName) {
     // Define decimal places for each measurement type
-    const decimalPlaces = {
+    var decimalPlaces = {
       // Temperature and humidity - 2 decimals
       'temp': 2, 'hum': 2, 'Battery': 2,
       // Pressure - 1 decimal
@@ -115,19 +102,19 @@ function decodeUplink(input) {
       'red': 0, 'green': 0, 'blue': 0, 'clear': 0, 'BPM': 0
     };
 
-    const decimals = decimalPlaces[dataName] !== undefined ? decimalPlaces[dataName] : 2;
-    const factor = Math.pow(10, decimals);
+    var decimals = decimalPlaces[dataName] !== undefined ? decimalPlaces[dataName] : 2;
+    var factor = Math.pow(10, decimals);
     return Math.round(value * factor) / factor;
   }
 
-  const decoders = {
+  var decoders = {
     temp: { fn: temperature, size: 2 },
     humidity: { fn: humidity, size: 2 },
     uint16: { fn: uint16, size: 2 },
     rawfloat: { fn: rawfloat, size: 4 }
   };
 
-  const valueOrders = [
+  var valueOrders = [
     { data_name: "Battery", encoding: "temp" },
     { data_name: "temp", encoding: "temp" },
     { data_name: "hum", encoding: "humidity" },
@@ -171,14 +158,14 @@ function decodeUplink(input) {
   ];
 
   while (b.length > 0) {
-    let res = safeSlice(b, 1);
+    var res = safeSlice(b, 1);
     if (!res) break;
 
-    let idBytes = res[0];
+    var idBytes = res[0];
     b = res[1];
 
-    let von = idBytes[0];
-    let index = null;
+    var von = idBytes[0];
+    var index = null;
 
     if (von & 0x80) {
       von = von & 0x7f;
@@ -188,21 +175,21 @@ function decodeUplink(input) {
       b = res[1];
     }
 
-    let vo = valueOrders[von];
+    var vo = valueOrders[von];
 
     if (!vo) {
       warnings.push("Unknown value order: " + von);
       break;
     }
 
-    let decoder = decoders[vo.encoding];
+    var decoder = decoders[vo.encoding];
     res = safeSlice(b, decoder.size);
     if (!res) break;
 
-    let dataBytes = res[0];
+    var dataBytes = res[0];
     b = res[1];
 
-    let v = decoder.fn(dataBytes);
+    var v = decoder.fn(dataBytes);
     if (v === null) continue;
 
     // Round value to meaningful decimal places

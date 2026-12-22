@@ -280,7 +280,7 @@ size_t loraLayoutIfDue(uint8_t *buffer, size_t capacity, uint32_t &hash)
     if (capacity < LAYOUT_LORA_HEADER + 2 * n)
         return 0;
 
-    unsigned major = 0, minor = 0; // TAC_VERSION is "major.minor", e.g. "1.98"
+    unsigned major = 0, minor = 0; // TAC_VERSION is "major.minor", e.g. "2.00"
     sscanf(TAC_VERSION, "%u.%u", &major, &minor);
 
     size_t length = 0;
