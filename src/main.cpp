@@ -71,6 +71,7 @@
 #include <web_functions.h>
 #include <calibrate_functions.h>
 #include <lora_functions.h>
+#include <ota_update.h>
 
 #define LOG_TAG "MAIN"     // must be before debug_functions.h include
 #include <debug_functions.h>
@@ -106,7 +107,7 @@ void openConfig(void);
 void handleWakeupDisplay();
 
 void setUPWiFi();
-void wifi_sendData(void);
+bool wifi_sendData(void);
 
 void connectIfWifi();
 void setupLoRaIfNeeded();
@@ -168,6 +169,8 @@ void setup()
    load_Connectors(); // Connectors lookup table
    load_Config();     // load config Data
    load_Cal();        // load calibration data
+
+   otaBoot(); // new firmware on trial, or the last update failed
 
    initDisplayIfNeeded();
    handleWakeupDisplay();
@@ -453,7 +456,7 @@ void setUPWiFi()
    Serial.println("WiFi data initialized");
 }
 
-void wifi_sendData(void)
+bool wifi_sendData(void)
 {
    size_t nItems = 0;
    size_t keyBytes = 0;
@@ -537,7 +540,7 @@ void wifi_sendData(void)
    if (output.length() <= 2)
    { // "{}" 
       LOGI("kein sendbarer Inhalt (empty JSON)");
-      return;
+      return false;
    }
 
    LOGD("payload bytes=%u", (unsigned)output.length());
@@ -551,7 +554,7 @@ void wifi_sendData(void)
       if (WiFi.status() != WL_CONNECTED)
       {
          LOGW("WiFi reconnect failed, abort");
-         return;
+         return false;
       }
    }
 
@@ -570,7 +573,7 @@ void wifi_sendData(void)
    if (!https.begin(client, serverName))
    {
       LOGE("HTTPS begin() failed");
-      return;
+      return false;
    }
 
    https.addHeader("Content-Type", "application/json");
@@ -578,22 +581,27 @@ void wifi_sendData(void)
    https.addHeader("X-Firmware", TAC_VERSION " " TAC_REGION);
    LOGI("X-Firmware: %s", TAC_VERSION " " TAC_REGION);
 
+   if (otaResult().length())
+      https.addHeader("X-Firmware-Result", otaResult());
+
    https.setTimeout(5000);
 
-   // The site answers `X-Layout: wanted` when it holds no layout for this kit.
-   const char *replyHeaders[] = {"X-Layout"};
-   https.collectHeaders(replyHeaders, 1);
+   // The site answers `X-Layout: wanted` when it holds no layout for this kit,
+   // and `X-Firmware-Update` when someone asked for an update.
+   const char *replyHeaders[] = {"X-Layout", "X-Firmware-Update"};
+   https.collectHeaders(replyHeaders, 2);
 
    const int httpCode = https.POST((uint8_t *)output.c_str(), output.length());
    if (httpCode <= 0)
    {
       LOGE("HTTP POST error: %d", httpCode);
       https.end();
-      return;
+      return false;
    }
 
    LOGI("HTTP %d", httpCode);
-   if (httpCode >= 200 && httpCode < 300)
+   const bool sent = httpCode >= 200 && httpCode < 300;
+   if (sent)
    {
       if (layoutSent != 0)
          markLayoutSent(layoutSent);
@@ -602,8 +610,10 @@ void wifi_sendData(void)
          LOGI("layout: the site asked for it, sending with the next upload");
          rtcLayoutWanted = true;
       }
+      otaSetOffer(https.header("X-Firmware-Update"));
    }
    https.end();
+   return sent;
 }
 
 void connectIfWifi()
@@ -1330,7 +1340,16 @@ void handleWiFiLoop()
    {
       sensorRead(); // Read sensor data
       delay(1000);
-      wifi_sendData(); // Send data via WiFi
+      if (wifi_sendData()) // Send data via WiFi
+         otaUploaded();
+      else if (otaOnTrial())
+      {
+         delay(15000); // new firmware tries again, sleeping would bring the old one back
+         return;
+      }
+
+      if (!configPortal_run)
+         otaUpdateIfOffered();
 
       sendDataWifi = false;
 

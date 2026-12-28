@@ -31,6 +31,9 @@ and the site compares the parts as numbers.
 
    Publish it once reviewed. The site picks it up within the hour.
 
+From 2.01 boards download these files themselves. Keep the tag format and the
+file names, and never replace a file in a published release: make a new version.
+
 ## When the message format changes
 
 Before boards get the new firmware, install the current `TTN_JS/ttn_encoder.js`

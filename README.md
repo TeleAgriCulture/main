@@ -170,6 +170,15 @@ on the Config Portal — lives in the [`Firmware/`](Firmware) folder
 > Each region has its own binary (`firmware_<region>_v<version>.bin`), because the
 > LoRaWAN frequency band is compiled in.
 
+**Updates from the kits site.** From 2.01, a board that uploads over WiFi can update
+itself. Press *Update* on the kit's page: at its next upload the board downloads the
+release from GitHub, checks its SHA-256 and restarts. The new firmware has to upload once
+within 10 minutes to stay. If it can't, the board goes back to the old one and the kit's
+page says why.
+
+- Settings, keys and sockets are kept. On battery, it only updates above 3.5 V.
+- LoRa and LIVE boards, and boards older than 2.01, are updated on the Config Portal or by USB.
+
 ---
 
 ## Troubleshooting
