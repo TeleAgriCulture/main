@@ -1,5 +1,7 @@
 #include <Arduino.h>
 #include <lora_functions.h>
+#include "lora_power.h"
+#include <esp_private/esp_clk.h>
 
 #include <SPI.h>
 #include <driver/rtc_io.h>
@@ -7,10 +9,13 @@
 #include <hal/hal.h>
 #include <LoraMessage.h>
 
-const unsigned TX_INTERVAL = 30U;
+RTC_DATA_ATTR uint8_t joinFailures = 0;
+RTC_DATA_ATTR uint64_t joinRetryAt = 0;
+static RTC_DATA_ATTR uint64_t savedRtcUs = 0;
+static RTC_DATA_ATTR ostime_t savedTicks = 0;
+uint32_t joinStarted = 0, txStarted = 0;
 bool loraJoinFailed = false;
 uint8_t loraJoinAttempts = 0; // join requests without JoinAccept since boot
-bool loraDataTransmitted = false;
 
 // Probe the LoRa SPI bus for an SX127x radio before LMIC is initialized.
 // The LoRa module sits on the default ESP32-S3 FSPI pins (the same bus LMIC
@@ -301,6 +306,9 @@ void onEvent(ev_t ev)
       Serial.println(F("EV_BEACON_TRACKED"));
       break;
    case EV_JOINING:
+      // Also handle a fresh join initiated by LMIC itself (session loss).
+      loraJoined = false;
+      joinStarted = millis();
       Serial.println(F("EV_JOINING"));
       break;
    case EV_JOINED:
@@ -330,6 +338,8 @@ void onEvent(ev_t ev)
       Serial.println("\n");
 
       loraJoined = true;
+      joinFailures = 0;
+      joinRetryAt = 0;
       loraJoinFailed = false;
       loraJoinAttempts = 0;
       displayRefresh = true;
@@ -427,6 +437,7 @@ void onEvent(ev_t ev)
        ||    break;
        */
    case EV_TXSTART:
+      txStarted = millis();
       if (layoutState == LayoutState::Queued)
          layoutState = LayoutState::Sending;
       Serial.println(F("EV_TXSTART"));
@@ -443,10 +454,10 @@ void onEvent(ev_t ev)
       loraJoinAttempts++;
       Serial.printf("EV_JOIN_TXCOMPLETE: no JoinAccept (attempt %u", loraJoinAttempts);
       if (useBattery)
-         Serial.printf("/%u", LORA_JOIN_MAX_ATTEMPTS);
+         Serial.printf("/%u", batteryJoinLimit);
       Serial.println(")");
       // Battery mode: give up for now, handleLoraLoop() sends the board to sleep
-      if (useBattery && loraJoinAttempts >= LORA_JOIN_MAX_ATTEMPTS)
+      if (useBattery && loraJoinAttempts >= batteryJoinLimit)
          loraJoinFailed = true;
       break;
    default:
@@ -543,43 +554,27 @@ void LoraWANPrintLMICOpmode(void)
    }
 }
 
-void saveLMICToRTC(int deepsleep_sec)
+void saveLMICToRTC()
 {
-   Serial.println(F("Save LMIC to RTC"));
    RTC_LMIC = LMIC;
-
-   // ESP32 can't track millis during DeepSleep and no option to advanced millis after DeepSleep.
-   // Therefore reset DutyCyles
-
-   unsigned long now = millis();
-
-   // EU Like Bands
-#if defined(CFG_eu868)
-   Serial.println(F("Reset CFG_LMIC_EU_like band avail"));
-   for (int i = 0; i < MAX_BANDS; i++)
-   {
-      ostime_t correctedAvail = RTC_LMIC.bands[i].avail - ((now / 1000.0 + deepsleep_sec) * OSTICKS_PER_SEC);
-      if (correctedAvail < 0)
-      {
-         correctedAvail = 0;
-      }
-      RTC_LMIC.bands[i].avail = correctedAvail;
-   }
-
-   RTC_LMIC.globalDutyAvail = RTC_LMIC.globalDutyAvail - ((now / 1000.0 + deepsleep_sec) * OSTICKS_PER_SEC);
-   if (RTC_LMIC.globalDutyAvail < 0)
-   {
-      RTC_LMIC.globalDutyAvail = 0;
-   }
-#else
-   Serial.println(F("No DutyCycle recalculation function!"));
-#endif
+   savedTicks = os_getTime();
+   savedRtcUs = esp_clk_rtc_time();
 }
 
 void loadLMICFromRTC()
 {
-   Serial.println(F("Load LMIC from RTC"));
+   // Restore only an idle snapshot. RTC time includes early button wakes and
+   // boot time and does not change when the external clock sets wall time.
    LMIC = RTC_LMIC;
+   const uint64_t current = esp_clk_rtc_time();
+   const uint64_t elapsed = current >= savedRtcUs ? current - savedRtcUs : 0;
+   const uint64_t ticks = elapsed / US_PER_OSTICK;
+   const ostime_t now = os_getTime();
+#if defined(CFG_eu868)
+   for (auto &band : LMIC.bands)
+      band.avail = LoraPower::rebase(band.avail, savedTicks, now, ticks);
+#endif
+   LMIC.globalDutyAvail = LoraPower::rebase(LMIC.globalDutyAvail, savedTicks, now, ticks);
 }
 
 // Function to store LMIC configuration to RTC Memory
@@ -635,6 +630,5 @@ void loadLORA_State()
    memcpy(LMIC.channelDrMap, RTC_LORAWAN_channelDrMap, MAX_CHANNELS * sizeof(u2_t));
    LMIC.channelMap = RTC_LORAWAN_channelMap;
 #endif
-   delay(200);
    Serial.println("LMIC configuration reloaded from RTC Memory.");
 }

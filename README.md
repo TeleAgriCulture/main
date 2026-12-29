@@ -413,9 +413,9 @@ same keys as before.
 - Wi-Fi: a `_layout` field in an upload, also sent when the site replies `X-Layout: wanted`.
 - LoRa: its own uplink on fport 2, and once a day: `0x4D`, the firmware version as two
   bytes (`2, 0`), then the pairs. After the readings complete, the board makes
-  at most one layout submission per cycle. If transmission has not started within
-  15 seconds, it defers the layout to the next cycle. Active transmissions finish
-  normally.
+  at most one layout submission per cycle. It allows up to 15 seconds for the
+  transmission to start. Battery-powered boards back off after a failed layout
+  attempt. See [LoRa battery operation](Docu/LoRa-battery.md).
 
 **Firmware version.** Every Wi-Fi upload carries `X-Firmware: <version> <region>`, for
 example `2.00 EU`. `TAC_REGION` is set per env in `platformio.ini`.
