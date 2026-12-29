@@ -9,7 +9,12 @@ for testing.
 
 - On a normal battery wake the backlight stays off. A button wake allows the
   display and an immediate local sample. The setup portal remains available.
-- On a cold start the board joins before sampling. A valid RTC session skips the
+- On mains power, the first reading precedes the join. While offline the board
+  samples at the configured upload interval, including during retry pauses.
+  The dashboard reads the latest sample even with the TFT and SD logging off.
+  The first uplink uses the latest available sample.
+- On a battery cold start without SD logging the board joins before sampling.
+  A valid RTC session skips the
   join. The board keeps its counters across deep sleep and no longer forces a
   rejoin every 720 boots. A power cycle starts a new session.
 - SD logging and button wakes take a sample even when offline. An uplink in the

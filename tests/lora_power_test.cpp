@@ -6,10 +6,12 @@
 int main()
 {
     using namespace LoraPower;
-    assert(!localSample(false, false));
-    assert(localSample(true, false));
-    assert(localSample(false, true));
-    assert(localSample(true, true));
+    assert(!localSample(true, false, false));
+    assert(localSample(true, true, false));
+    assert(localSample(true, false, true));
+    assert(localSample(true, true, true));
+    assert(localSample(false, false, false)); // mains, dashboard only
+    assert(localSample(false, false, true));
     assert(!lowBattery(0.0f));
     assert(lowBattery(3.19f));
     assert(!lowBattery(3.20f));

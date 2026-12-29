@@ -717,6 +717,7 @@ static void sampleLoRa()
    sensorRead();
    sampleReady = true;
    sampleAt = millis();
+   if (!useBattery) displayRefresh = true;
    if (saveDataSDCard)
    {
       if (SD.begin(SPI_CON_CS, *spi))
@@ -744,7 +745,7 @@ static void waitForRadio(uint64_t waitUs)
 void setupLoRaIfNeeded()
 {
    sendDataLoRa = true;
-   if (LoraPower::localSample(userWakeup, saveDataSDCard) && !sampleReady)
+   if (LoraPower::localSample(useBattery, userWakeup, saveDataSDCard) && !sampleReady)
       sampleLoRa();
 
    const uint64_t now = esp_clk_rtc_time();
@@ -1193,9 +1194,9 @@ static uint32_t loraLayoutHash = 0;
 
 void handleLoraLoop()
 {
-   // Mains-powered loggers must keep sampling even when OTAA is offline.
+   // Keep the mains-powered dashboard current even without a gateway or SD card.
    // Defer a blocking SD/sensor read until the current RX windows have closed.
-   if (!useBattery && saveDataSDCard && (!radioReady || !loraJoined) &&
+   if (!useBattery && (!radioReady || !loraJoined) &&
        (!radioReady || !(LMIC.opmode & OP_TXRXPEND)) &&
        millis() - sampleAt >= samplePeriodUs() / 1000)
       sampleLoRa();

@@ -24,8 +24,8 @@ inline bool lowBattery(float volts) {
     return volts >= 1.0f && volts < 3.2f;
 }
 
-inline bool localSample(bool manual, bool logging) {
-    return manual || logging;
+inline bool localSample(bool battery, bool manual, bool logging) {
+    return !battery || manual || logging;
 }
 
 inline uint64_t sleepFor(uint64_t remaining, uint64_t interval, bool logging) {

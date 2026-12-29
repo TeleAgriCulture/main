@@ -84,35 +84,18 @@ String measurementsTable()
    String table = "<h2>Measurements</h2><table>";
    table += "<tr><th>Data Name</th><th>Value</th><th>Unit</th></tr>";
 
-   for (int i = 0; i < show_measurements.size(); i++)
+   // The TFT cache is only populated when a display page is rendered.
+   for (const Sensor &sensor : sensorVector)
    {
-      table += "<tr>";
-      table += "<td>" + show_measurements[i].data_name + "</td>";
-      table += "<td>";
-
-      if (!isnan(show_measurements[i].value))
+      for (int i = 0; i < sensor.returnCount && i < MEASURMENT_NUM; ++i)
       {
-         table += String(show_measurements[i].value);
+         const Measurement &m = sensor.measurements[i];
+         table += "<tr><td>" + m.data_name + "</td><td>";
+         table += isnan(m.value) ? String("NAN") : String(m.value);
+         table += "</td><td>";
+         table += m.unit == "°C" ? String("&deg;C") : m.unit;
+         table += "</td></tr>";
       }
-      else
-      {
-         table += "NAN";
-      }
-
-      table += "</td>";
-      table += "<td>";
-
-      if (!(show_measurements[i].unit == "°C"))
-      {
-         table += show_measurements[i].unit;
-      }
-      else
-      {
-         table += "&deg;C";
-      }
-
-      table += "</td>";
-      table += "</tr>";
    }
 
    table += "</table>";
