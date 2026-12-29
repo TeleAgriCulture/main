@@ -371,11 +371,8 @@ void onEvent(ev_t ev)
    case EV_JOIN_FAILED:
       Serial.println(F("EV_JOIN_FAILED"));
       loraJoinFailed = true;
-      // upload="WIFI"; // Fallback WIFI
-      // save_Config();
-      // Battery mode: the main loop (handleLoraLoop) puts the board into deep
-      // sleep instead. Mains powered: restart and keep trying as before.
-      if (!useBattery)
+      // Scheduled retries are handled in the main loop, without a reboot.
+      if (!scheduledJoin(useBattery))
          ESP.restart();
       break;
    case EV_REJOIN_FAILED:
@@ -451,13 +448,9 @@ void onEvent(ev_t ev)
       /* do not print anything -- it wrecks timing */
       break;
    case EV_JOIN_TXCOMPLETE:
-      loraJoinAttempts++;
-      Serial.printf("EV_JOIN_TXCOMPLETE: no JoinAccept (attempt %u", loraJoinAttempts);
-      if (useBattery)
-         Serial.printf("/%u", batteryJoinLimit);
-      Serial.println(")");
-      // Battery mode: give up for now, handleLoraLoop() sends the board to sleep
-      if (useBattery && loraJoinAttempts >= batteryJoinLimit)
+      ++loraJoinAttempts;
+      Serial.printf("EV_JOIN_TXCOMPLETE: no JoinAccept (attempt %u)\n", loraJoinAttempts);
+      if (scheduledJoin(useBattery) && loraJoinAttempts >= joinAttemptLimit)
          loraJoinFailed = true;
       break;
    default:

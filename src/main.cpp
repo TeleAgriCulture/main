@@ -737,7 +737,7 @@ static void waitForRadio(uint64_t waitUs)
       if (!userWakeup || gotoSleep)
          enterDeepSleep(LoraPower::sleepFor(waitUs, samplePeriodUs(), saveDataSDCard));
    }
-   radioRetryAt = millis() + waitUs / 1000;
+   radioRetryAt = millis() + (waitUs + 999) / 1000;
    radioReady = false;
 }
 
@@ -796,14 +796,11 @@ void setupLoRaIfNeeded()
       return;
    }
 #if defined(CFG_eu868)
-   if (useBattery)
-   {
-      // initJoinLoop has already chosen the join channel. Preserve that
-      // choice (setDrTxpow would set OP_NEXTCHNL and discard it).
-      const unsigned sf = LoraPower::euJoinSF(joinFailures);
-      LMIC.datarate = EU868_DR_SF7 - (sf - 7);
-      Serial.printf("Battery OTAA: SF%u\n", sf);
-   }
+   // initJoinLoop has already chosen the join channel. Preserve that
+   // choice (setDrTxpow would set OP_NEXTCHNL and discard it).
+   const unsigned sf = LoraPower::euJoinSF(joinFailures);
+   LMIC.datarate = EU868_DR_SF7 - (sf - 7);
+   Serial.printf("%s OTAA: SF%u\n", useBattery ? "Battery" : "Mains", sf);
 #endif
 }
 
@@ -1232,8 +1229,8 @@ void handleLoraLoop()
    if (!loraJoined)
    {
       // Also bound the wait if a missing DIO interrupt prevents callbacks.
-      const uint32_t timeout = batteryJoinLimit == 1 ? 45000UL : 12UL * 60000UL;
-      if (useBattery && (loraJoinFailed || millis() - joinStarted >= timeout))
+      const uint32_t timeout = joinAttemptLimit == 1 ? 45000UL : 12UL * 60000UL;
+      if (scheduledJoin(useBattery) && (loraJoinFailed || millis() - joinStarted >= timeout))
       {
          LMIC_shutdown();
 #if defined(CFG_eu868)

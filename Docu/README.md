@@ -88,7 +88,7 @@ The global vector `sensorVector` is used to store connected sensor data. Each el
 In the main loop, the program reads sensor data, updates the display UI and sends data to the server at regular intervals. The board can also enter deep sleep mode to conserve power.
 
 Battery protection (battery mode only):
-- **LoRa join fails:** the board sleeps between EU868 attempts and increases the retry interval after repeated failures. Other regions keep their LMIC join sequence. See [LoRa battery operation and test plan](LoRa-battery.md).
+- **LoRa join fails:** EU868 increases the retry interval on both power sources. Only battery nodes sleep between attempts. Other regions keep their LMIC join sequence. See [LoRa battery operation and test plan](LoRa-battery.md).
 - **Brownout reset:** if the board was reset by a brownout (battery too weak for the LoRa/WiFi current peaks), it deep-sleeps for `BROWNOUT_SLEEP_MIN` (default 60 min) right after boot, so the solar panel can recharge the battery.
 - The reset reason (e.g. `BROWNOUT`, `PANIC`, `POWERON`) is printed to the serial monitor on every boot.
 

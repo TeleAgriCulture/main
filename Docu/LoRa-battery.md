@@ -27,11 +27,14 @@ for testing.
 
 ## Joining and retries
 
-EU868 attempts one join per radio wake. After each missed JoinAccept, progress
+EU868 uses the same retry schedule on mains and battery power. Battery nodes
+sleep between attempts. Mains-powered nodes keep the dashboard and optional
+SD logging running while the radio waits. A missing JoinAccept does not reboot
+an EU868 board. After each missed JoinAccept, progress
 is stored in RTC memory. LMIC chooses the channel. The next wake advances the
 spreading factor. A successful join resets both the rate sequence and the pause.
 
-| Attempt since cold start | SF | Sleep after failure |
+| Attempt since cold start | SF | Pause after failure |
 | --- | --- | --- |
 | 1 | 7 | 2 min |
 | 2 | 8 | 3 min |
@@ -43,14 +46,14 @@ spreading factor. A successful join resets both the rate sequence and the pause.
 | 8 | 12 | 120 min |
 | 9 and later | 12 | 240 min |
 
-The first SF12 attempt follows 33 minutes of sleep plus boot and radio time.
+The first SF12 attempt follows 33 minutes of pauses plus boot and radio time.
 A longer LMIC band restriction always takes priority. Further failures keep
 SF12 and increase the pause up to four hours. A successful join resets the
 retry policy. This does not force the established session back to SF7.
 
-Other regions use the native LMIC channel and rate sequence for up to six
-attempts or 12 minutes per wake. EU868 has a 45-second join timeout. Mains
-operation keeps the native join sequence. A failed module probe is repeated
+EU868 has a 45-second join timeout. Other regions keep the native LMIC
+channel and rate sequence, limited to six attempts or 12 minutes per wake
+in battery mode. A failed module probe is repeated
 once. If both probes fail or LMIC initialization returns an error, the radio
 waits an hour before retrying. During battery operation an active data
 transaction stalled for 45 seconds discards the session and waits one hour.
