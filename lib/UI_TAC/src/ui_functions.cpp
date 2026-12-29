@@ -3,6 +3,7 @@
 #include <init_Board.h>
 #include <time_functions.h>
 #include <lora_functions.h>
+#include <lora_power.h>
 #include <board_credentials.h>
 #include <Fonts/FreeSans9pt7b.h>
 
@@ -234,20 +235,24 @@ void mainPage()
       tft->setTextColor(ST7735_ORANGE);
       tft->print(upload);
 
-      if (loraJoinFailed)
+      tft->setCursor(5, 115);
+      if (loraJoined)
+      {
+         tft->setTextColor(ST7735_GREEN);
+         tft->print("GW joined");
+      }
+#if defined(CFG_eu868)
+      else if (!LoraPower::euJoinRoundFailed(joinFailures) || !loraJoinFailed)
+      {
+         tft->setTextColor(ST7735_ORANGE);
+         tft->print(LoraPower::euJoinRoundFailed(joinFailures) ? "RETRY SF" : "JOIN SF");
+         tft->print(LoraPower::euJoinSF(joinFailures));
+      }
+#endif
+      else if (loraJoinFailed)
       {
          tft->setTextColor(ST7735_RED);
-         tft->setCursor(5, 115);
          tft->print("JOIN FAILED");
-      }
-      else
-      {
-         if (loraJoined)
-         {
-            tft->setTextColor(ST7735_GREEN);
-            tft->setCursor(5, 115);
-            tft->print("GW joined");
-         }
       }
    }
 

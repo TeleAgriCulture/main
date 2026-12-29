@@ -22,6 +22,8 @@ int main()
         assert(backoffMinutes(i) == pauses[i]);
         assert(euJoinSF(i) == 7 + i);
     }
+    for (unsigned failures = 0; failures <= 8; ++failures)
+        assert(euJoinRoundFailed(failures) == (failures >= 6));
     const unsigned euPauses[] = {2, 3, 5, 8, 15, 30, 60, 120, 240};
     unsigned untilSF12 = 0;
     for (unsigned i = 0; i < 9; ++i) {

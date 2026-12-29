@@ -789,6 +789,7 @@ void setupLoRaIfNeeded()
    loraJoined = false;
    loraJoinFailed = false;
    loraJoinAttempts = 0;
+   displayRefresh = true;
    LMIC_setClockError(MAX_CLOCK_ERROR * 5 / 100);
    joinStarted = millis();
    if (!LMIC_startJoining())
@@ -1248,6 +1249,8 @@ void handleLoraLoop()
 #else
          const uint64_t wait = LoraPower::backoffMinutes(joinFailures) * LoraPower::minuteUs;
 #endif
+         loraJoinFailed = true; // Include timeouts without an LMIC callback.
+         displayRefresh = true;
          if (joinFailures < 8) ++joinFailures;
          Serial.printf("No JoinAccept, retry in %llu seconds\n", wait / 1000000ULL);
          waitForRadio(wait);

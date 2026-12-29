@@ -39,6 +39,11 @@ an EU868 board. After each missed JoinAccept, progress
 is stored in RTC memory. LMIC chooses the channel. The next wake advances the
 spreading factor. A successful join resets both the rate sequence and the pause.
 
+The TFT shows the current or upcoming rate (JOIN SF7 through JOIN SF12).
+Only after the first unsuccessful SF12 attempt does it show JOIN FAILED
+during pauses. RETRY SF12 indicates a subsequent attempt. Retries continue
+until a join succeeds, even when the pause reaches four hours.
+
 | Attempt since cold start | SF | Pause after failure |
 | --- | --- | --- |
 | 1 | 7 | 2 min |

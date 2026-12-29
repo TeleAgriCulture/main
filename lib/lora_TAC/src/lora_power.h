@@ -13,6 +13,10 @@ inline uint8_t euJoinSF(uint8_t step) {
     return step < 5 ? 7 + step : 12;
 }
 
+inline bool euJoinRoundFailed(uint8_t failures) {
+    return failures >= 6; // SF7 through SF12 inclusive
+}
+
 inline uint32_t euJoinPauseMinutes(uint8_t failures) {
     // Reach SF12 promptly, then conserve the battery on an extended outage.
     constexpr uint16_t minutes[] = {2, 3, 5, 8, 15, 30, 60, 120, 240};
