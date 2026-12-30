@@ -1,6 +1,8 @@
 #include <web_functions.h>
 #include <dashboard_state.h>
 #include <lora_functions.h>
+#include <link_health.h>
+#include <esp_private/esp_clk.h>
 #include <ArduinoJson.h>
 
 DashboardState dashboard;
@@ -49,6 +51,17 @@ void handleDashboard(uint32_t nextMs, bool ready, int32_t retryMs, const char *r
          loraJoined ? "Joined" : loraJoinFailed ? "Join failed" : ready ? "Joining" : "Waiting";
       r["attempts"] = loraJoinAttempts;
       r["round"] = joinFailures;
+#ifdef TAC_TEST_EU_JOIN_16DBM
+      const uint64_t rtc = esp_clk_rtc_time();
+      r["rejoins"] = linkHealth.rejoins;
+      r["misses"] = linkHealth.misses;
+      r["adr"] = bool(LMIC.adrEnabled);
+      if (loraJoined) {
+         r["sessionAge"] = (rtc - linkHealth.joinedAt) / 1000000ULL;
+         r["contactAge"] = (rtc - linkHealth.contactAt) / 1000000ULL;
+         if (linkHealth.ackAt) r["ackAge"] = (rtc - linkHealth.ackAt) / 1000000ULL;
+      }
+#endif
       if (!ready) r["retry"] = retryMs > 0 ? retryMs : 0;
       else if (!loraJoined && (LMIC.opmode & OP_JOINING)) {
          int32_t ticks = int32_t(uint32_t(LMIC.txend) - uint32_t(os_getTime()));

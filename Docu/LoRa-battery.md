@@ -100,3 +100,43 @@ open throughout a retry test or observe externally.
    and deep sleep with a 2.00 board under the same conditions.
 5. Check a missing module and a low-voltage reading on a bench supply.
    Confirm that the board powers down and recovers after the pause.
+
+## Optional EU868 join power bench test
+
+With the intended board's local credentials header in place, build separately:
+
+```sh
+PLATFORMIO_BUILD_DIR="$PWD/.pio/test-join16" PLATFORMIO_BUILD_FLAGS="-DTAC_TEST_EU_JOIN_16DBM=1" pio run -e EU
+```
+
+This produces a private, board-specific image and performs no upload. Only
+OTAA requests on 868.1, 868.3 and 868.5 MHz request 16 dBm when the LMIC
+power limit allows it. Data uplinks, channel selection and timing are unchanged.
+The dashboard reports requested power, not a calibrated measurement.
+
+Use a conducted test setup or verify compliance before radiating. In the
+868–868.6 MHz band the limit is 25 mW ERP (about 16.13 dBm EIRP). Include
+antenna gain, feed losses and transmitter tolerance. See [EU 2025/105, row 48](https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj/eng).
+
+### Link monitoring in the same test image
+
+The test forces ADR and LMIC link checking on for stationary use, regardless
+of the stored ADR checkbox. It leaves the saved setting unchanged. A JoinAccept
+starts the contact timer. After 24 hours without a valid downlink, the next
+regular FPort 1 readings request an ACK. FPort 2 stays unconfirmed. There is
+no additional wake or dedicated test packet. A received ACK or another valid
+downlink (including a MAC-only reply) restarts the 24-hour timer and clears
+the missed-check count. An unanswered check starts another 24-hour wait.
+Frame-length errors and cancelled requests do not count.
+
+The first miss is a warning, the second is critical, and the third schedules
+a fresh OTAA round after the radio is idle and band deadlines have elapsed.
+Session age, network contact, ACK time, misses and rejoin count use RTC memory
+across deep sleep. They do not survive a power cycle. Dashboard events remain
+per boot.
+
+The single-attempt confirmed frame and ADR fallback rely on MCCI LMIC 4.x
+internals. Recheck EV_TXSTART (after frame construction), processDnData_norx
+and the post-EV_TXCOMPLETE link check when upgrading LMIC. During field testing,
+compare the dashboard with TTN, including a valid downlink without an ACK.
+Host test: `g++ -std=c++11 tests/link_health_test.cpp -o /tmp/tac-health && /tmp/tac-health`.

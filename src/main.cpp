@@ -73,6 +73,7 @@
 #include <calibrate_functions.h>
 #include <lora_functions.h>
 #include <lora_power.h>
+#include <link_health.h>
 #include <esp_private/esp_clk.h>
 
 #define LOG_TAG "MAIN"     // must be before debug_functions.h include
@@ -1285,6 +1286,28 @@ void handleLoraLoop()
       waitForRadio(60 * LoraPower::minuteUs);
       return;
    }
+#ifdef TAC_TEST_EU_JOIN_16DBM
+   // Only abandon a session outside LMIC callbacks, after all RX/MAC jobs.
+   if (loraJoined && linkHealth.rejoinDue() && LMIC_queryTxReady())
+   {
+      uint64_t wait = 1000000ULL;
+      const ostime_t now = os_getTime();
+      for (const auto &band : LMIC.bands) {
+         const int32_t ticks = int32_t(uint32_t(band.avail) - uint32_t(now));
+         if (ticks > 0) wait = max(wait, uint64_t(ticks) * US_PER_OSTICK);
+      }
+      ++linkHealth.rejoins;
+      dashboard.log("LINK", "Three missed checks, restarting OTAA");
+      LMIC_shutdown();
+      RTC_LMIC.devaddr = 0;
+      RTC_LORAWAN_devaddr = 0;
+      loraJoined = false;
+      layoutState = LayoutState::Idle;
+      displayRefresh = true;
+      waitForRadio(wait);
+      return;
+   }
+#endif
    if (!loraJoined)
    {
 #if defined(CFG_eu868)

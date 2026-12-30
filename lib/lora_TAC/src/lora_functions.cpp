@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <lora_functions.h>
 #include "lora_power.h"
+#include "link_health.h"
 #include <esp_private/esp_clk.h>
 
 #include <SPI.h>
@@ -9,6 +10,33 @@
 #include <lmic.h>
 #include <hal/hal.h>
 #include <LoraMessage.h>
+
+#ifdef TAC_TEST_EU_JOIN_16DBM
+RTC_DATA_ATTR LinkHealth linkHealth = {};
+static bool probeInFlight = false;
+static uint32_t downBeforeTx = 0;
+
+static void finishLinkCheck()
+{
+   const bool probe = probeInFlight;
+   probeInFlight = false;
+   if (LMIC.txrxFlags & TXRX_LENERR) return;
+
+   // LMIC can clear the window flags if a valid downlink lacks the requested ACK.
+   const bool down = (LMIC.txrxFlags & (TXRX_DNW1 | TXRX_DNW2)) ||
+                     LMIC.seqnoDn != downBeforeTx;
+   const bool ack = LMIC.txrxFlags & TXRX_ACK;
+   linkHealth.complete(esp_clk_rtc_time(), probe, down, ack);
+   if (down || ack)
+      dashboard.log("LINK", ack ? "ACK received" : "Network contact");
+   else if (probe)
+      dashboard.log("WARN", "Network check missed %u/3", linkHealth.misses);
+
+   // LMIC checks this counter just after EV_TXCOMPLETE. Retain its rate
+   // fallback but let the daily policy decide when to discard the session.
+   if (LMIC.adrAckReq > LINK_CHECK_UNJOIN) LMIC.adrAckReq = LINK_CHECK_UNJOIN;
+}
+#endif
 
 RTC_DATA_ATTR uint8_t joinFailures = 0;
 RTC_DATA_ATTR uint64_t joinRetryAt = 0;
@@ -347,6 +375,13 @@ void onEvent(ev_t ev)
       loraJoinAttempts = 0;
       displayRefresh = true;
 
+#ifdef TAC_TEST_EU_JOIN_16DBM
+      probeInFlight = false;
+      linkHealth.joined(esp_clk_rtc_time());
+      LMIC_setAdrMode(1);
+      LMIC_setLinkCheckMode(1);
+      saveLORA_State();
+#else
       saveLORA_State();
 
       // Disable link check validation (automatically enabled
@@ -361,6 +396,7 @@ void onEvent(ev_t ev)
       {
          Serial.println("\nuse ADR for LORA (for mobile Nodes)");
       }
+#endif
    }
    break;
    /*
@@ -383,6 +419,9 @@ void onEvent(ev_t ev)
       Serial.println(F("EV_REJOIN_FAILED"));
       break;
    case EV_TXCOMPLETE:
+#ifdef TAC_TEST_EU_JOIN_16DBM
+      finishLinkCheck();
+#endif
       Serial.println(F("EV_TXCOMPLETE (includes waiting for RX windows)"));
       if (LMIC.txrxFlags & TXRX_ACK)
       {
@@ -455,6 +494,24 @@ void onEvent(ev_t ev)
        ||    break;
        */
    case EV_TXSTART:
+#if defined(TAC_TEST_EU_JOIN_16DBM)
+#if !defined(CFG_eu868)
+#error "TAC_TEST_EU_JOIN_16DBM requires the EU868 region"
+#endif
+      // LMIC calls EV_TXSTART after channel selection, before SX1276 configPower().
+      downBeforeTx = LMIC.seqnoDn;
+      probeInFlight = loraJoined && LMIC.txCnt && LMIC.pendTxPort == 1;
+      if (probeInFlight) {
+         // MCCI LMIC 4.x builds the confirmed frame before EV_TXSTART.
+         // Mark this as the final attempt without changing the on-air frame.
+         LMIC.txCnt = TXCONF_ATTEMPTS;
+         dashboard.log("LINK", "Daily ACK requested");
+      }
+      // Limit this bench test to OTAA. Leave band deadlines and ADR intact.
+      if ((LMIC.opmode & OP_JOINING) && LMIC.adrTxPow >= 16 &&
+          (LMIC.freq == 868100000UL || LMIC.freq == 868300000UL || LMIC.freq == 868500000UL))
+         LMIC.radio_txpow = 16;
+#endif
       txStarted = millis();
       dashboard.freq = LMIC.freq;
       dashboard.dr = LMIC.dndr;
@@ -467,6 +524,9 @@ void onEvent(ev_t ev)
                     (unsigned long)LMIC.freq, LMIC.datarate, LMIC.radio_txpow);
       break;
    case EV_TXCANCELED:
+#ifdef TAC_TEST_EU_JOIN_16DBM
+      probeInFlight = false;
+#endif
       dashboard.log("WARN", "Transmission canceled");
       layoutState = LayoutState::Idle;
       if (!userWakeup) gotoSleep = true;
@@ -499,7 +559,12 @@ bool do_send(LoraMessage &message)
       Serial.printf("Readings exceed LMIC buffer (%d bytes)\n", message.getLength());
       return false;
    }
-   const auto result = LMIC_setTxData2(1, message.getBytes(), message.getLength(), 0);
+#ifdef TAC_TEST_EU_JOIN_16DBM
+   const bool confirmed = linkHealth.due(esp_clk_rtc_time());
+#else
+   const bool confirmed = false;
+#endif
+   const auto result = LMIC_setTxData2(1, message.getBytes(), message.getLength(), confirmed);
    if (result != LMIC_ERROR_SUCCESS)
       Serial.printf("Readings not queued (LMIC error %d)\n", (int)result);
    return result == LMIC_ERROR_SUCCESS;

@@ -118,6 +118,14 @@ function render(d){
   info+=pair('Uplinks since boot',r.sent);
   if(r.sent)info+=pair('Last uplink',ago(r.age))+pair('Frame counter',r.frame)+pair('Delivery',r.ack?'Acknowledged':'Unconfirmed')+pair('Layout sent this boot',r.layout?'Yes':'No');
   if(r.downlinks)info+=pair('Last downlink',r.rssi+' dBm · '+r.snr+' dB');
+  if(r.misses!=null){
+   const age=s=>s==null?'—':Math.floor(s/86400)+'d '+clock((s%86400)*1000);
+   info+=pair('Join power test','16 dBm')+pair('Automatic rejoins',r.rejoins);
+   if(state==='Joined')info+=pair('ADR',r.adr?'Enabled':'Disabled')+
+    pair('Session age',age(r.sessionAge))+pair('Network contact',age(r.contactAge)+' ago')+
+    pair('Last ACK',age(r.ackAge))+pair('Missed checks',r.misses+' / 3')+
+    pair('Link health',r.misses>=2?'Critical':r.misses?'Check missed':'Healthy');
+  }
   if(r.retry!=null)next='Next attempt '+countDown(r.retry);
  }else if(w){
   state=!w.connected?'Disconnected':w.code!=null&&(w.code<200||w.code>=300)?'Upload failed':'Connected';
