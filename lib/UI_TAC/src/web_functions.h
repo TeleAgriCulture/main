@@ -9,5 +9,4 @@
 void handleRoot();
 void handleNotFound();
 void drawGraph();
-String measurementsTable();
-String connectorTable();
+void handleDashboard(uint32_t nextMs, bool ready, int32_t retryMs, const char *reset);

@@ -1,3 +1,4 @@
+#include <dashboard_state.h>
 #include <file_functions.h>
 #include "board_credentials.h"
 #include <init_Board.h>
@@ -21,6 +22,7 @@ int   cal_soil_water  = 1044;
 
 void SD_sendData()
 {
+   dashboard.cardBytes = SD.cardSize();
    DynamicJsonDocument docMeasures(2000);
 
    // Add timestamp
@@ -72,7 +74,7 @@ void SD_sendData()
    serializeJson(docMeasures, output);
 
    // Ensure the output is not empty
-   if (output.length() > 2) // "{}" is 2 chars
+   if (!docMeasures.overflowed() && output.length() > 2) // "{}" is 2 chars
    {
       String path = "/Teleagriculture_SensorKit_id_" + String(boardID);
       File dataFile;
@@ -88,17 +90,28 @@ void SD_sendData()
 
       if (dataFile)
       {
-         dataFile.println(output);
+         const size_t written = dataFile.println(output);
+         dataFile.flush();
+         const bool ok = written == output.length() + 2 && !dataFile.getWriteError();
          dataFile.close();
+         dashboard.sd(ok ? "Recording" : "Write error", ok);
+         if (!ok) return;
+         // Query the mounted filesystem only during normal mains logging.
+         if (webpage && !useBattery) {
+            dashboard.totalBytes = SD.totalBytes();
+            dashboard.usedBytes = SD.usedBytes();
+         }
          Serial.println("Data written to SD card: " + output);
       }
       else
       {
+         dashboard.sd("Open error");
          Serial.println("Failed to open file for writing");
       }
    }
    else
    {
+      dashboard.sd("Invalid record");
       Serial.println("No valid data to write");
    }
 }

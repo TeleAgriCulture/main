@@ -69,6 +69,7 @@
 #include <time_functions.h>
 #include <ui_functions.h>
 #include <web_functions.h>
+#include <dashboard_state.h>
 #include <calibrate_functions.h>
 #include <lora_functions.h>
 #include <lora_power.h>
@@ -108,7 +109,7 @@ void openConfig(void);
 void handleWakeupDisplay();
 
 void setUPWiFi();
-void wifi_sendData(void);
+int wifi_sendData(void);
 
 void connectIfWifi();
 void setupLoRaIfNeeded();
@@ -157,6 +158,12 @@ String generateUniqueSSID(const char* prefix) {
   snprintf(ssid, sizeof(ssid), "%s_%02X%02X",
     prefix, (uint8_t)(chipid >> 40), (uint8_t)(chipid >> 32));
   return String(ssid);
+}
+
+static void sampleForDashboard()
+{
+   sensorRead();
+   dashboard.sample();
 }
 
 void setup()
@@ -333,7 +340,7 @@ void loop()
 
    if (no_upload && !configPortal_run)
    {
-      sensorRead(); // Read sensor data
+      sampleForDashboard(); // Read sensor data
       no_upload = false;
 
       if (rtcEnabled == true)
@@ -373,7 +380,8 @@ void loop()
    }
    updateDisplay();
 
-   if (webpage && !configPortal_run)
+   if (webpage && !configPortal_run &&
+       (!radioReady || !os_queryTimeCriticalJobs(ms2osticks(250))))
       server.handleClient(); // Handle incoming client requests
 
    // LMIC polls DIO pins. Never wait 50 ms through an RX window.
@@ -490,7 +498,7 @@ void setUPWiFi()
    Serial.println("WiFi data initialized");
 }
 
-void wifi_sendData(void)
+int wifi_sendData(void)
 {
    size_t nItems = 0;
    size_t keyBytes = 0;
@@ -574,7 +582,7 @@ void wifi_sendData(void)
    if (output.length() <= 2)
    { // "{}" 
       LOGI("kein sendbarer Inhalt (empty JSON)");
-      return;
+      return 0;
    }
 
    LOGD("payload bytes=%u", (unsigned)output.length());
@@ -588,7 +596,7 @@ void wifi_sendData(void)
       if (WiFi.status() != WL_CONNECTED)
       {
          LOGW("WiFi reconnect failed, abort");
-         return;
+         return 0;
       }
    }
 
@@ -607,7 +615,7 @@ void wifi_sendData(void)
    if (!https.begin(client, serverName))
    {
       LOGE("HTTPS begin() failed");
-      return;
+      return 0;
    }
 
    https.addHeader("Content-Type", "application/json");
@@ -626,7 +634,7 @@ void wifi_sendData(void)
    {
       LOGE("HTTP POST error: %d", httpCode);
       https.end();
-      return;
+      return httpCode;
    }
 
    LOGI("HTTP %d", httpCode);
@@ -641,6 +649,7 @@ void wifi_sendData(void)
       }
    }
    https.end();
+   return httpCode;
 }
 
 void connectIfWifi()
@@ -725,12 +734,13 @@ static void sampleLoRa(bool required)
       if (!mounted)
       {
          SD.end();
+         dashboard.sd("Card unavailable");
          Serial.println("Card unavailable, continuing with LoRa");
       }
    }
    if (!required && !mounted) return;
 
-   sensorRead();
+   sampleForDashboard();
    sampleReady = true;
    if (!useBattery) displayRefresh = true;
    if (mounted)
@@ -762,6 +772,7 @@ static void waitForRadio(uint64_t waitUs)
    }
    radioRetryAt = millis() + (waitUs + 999) / 1000;
    radioReady = false;
+   dashboard.log("WAIT", "Radio retry in %lu s", (unsigned long)(waitUs / 1000000ULL));
 }
 
 void setupLoRaIfNeeded()
@@ -791,13 +802,21 @@ void setupLoRaIfNeeded()
    }
    if (!present || !os_init_ex(&lmic_pins))
    {
+      dashboard.radioMissing = true;
+      dashboard.log("WARN", "Radio unavailable");
       Serial.println("SX127x unavailable, retry in 60 minutes");
       waitForRadio(60 * LoraPower::minuteUs);
       return;
    }
+   dashboard.radioMissing = dashboard.stalled = false;
    radioReady = true;
    joinRetryAt = 0;
    LMIC_reset();
+   // Legacy onEvent deliberately skips RXSTART. Keep its dynamic hook tiny.
+   LMIC_registerEventCb([](void *, ev_t ev) {
+      if (ev == EV_RXSTART && (LMIC.txrxFlags & (TXRX_DNW1 | TXRX_DNW2)))
+         dashboard.rxWindow(LMIC.txrxFlags & TXRX_DNW2);
+   }, nullptr);
    if (loraJoined && !freshBoot && RTC_LORAWAN_devaddr != 0)
    {
       loadLORA_State();
@@ -837,6 +856,7 @@ void setupSDCardIfNeeded()
 
    if (!SD.begin(SPI_CON_CS, *spi))
    {
+      dashboard.sd("Card unavailable");
       Serial.println("Card Mount Failed");
       return;
    }
@@ -880,7 +900,18 @@ void setupWebpageIfNeeded()
       Serial.println("MDNS responder started");
    }
 
-   server.on("/", handleRoot);
+   server.on("/", HTTP_GET, handleRoot);
+   server.on("/api/status", HTTP_GET, []() {
+      const uint32_t now = millis();
+      const uint32_t period = samplePeriodUs() / 1000;
+      const uint32_t elapsed = now - previousMillis_upload;
+      uint32_t next = elapsed < period ? period - elapsed : 0;
+      if (upload == "LORA" && (saveDataSDCard || !loraJoined)) {
+         const uint64_t rtcNow = esp_clk_rtc_time();
+         next = logSchedule.due(rtcNow) ? 0 : (logSchedule.next - rtcNow) / 1000;
+      }
+      handleDashboard(next, radioReady, int32_t(radioRetryAt - now), resetReasonStr(esp_reset_reason()));
+   });
    server.on("/test.svg", drawGraph);
    server.on("/inline", []()
              { server.send(200, "text/plain", "this works as well"); });
@@ -1291,6 +1322,7 @@ void handleLoraLoop()
                wait = max(wait, uint64_t(ticks) * US_PER_OSTICK);
          }
 #endif
+         dashboard.stalled = stalled;
          if (stalled) Serial.println("Join stalled, restarting after pause");
          displayRefresh = true;
          if (joinFailures < 4) ++joinFailures;
@@ -1437,9 +1469,9 @@ void handleWiFiLoop()
 {
    if (sendDataWifi)
    {
-      sensorRead(); // Read sensor data
+      sampleForDashboard(); // Read sensor data
       delay(1000);
-      wifi_sendData(); // Send data via WiFi
+      dashboard.post(wifi_sendData());
 
       sendDataWifi = false;
 
@@ -1524,11 +1556,12 @@ void handleSDLoop()
 
    if (!SD.begin(SPI_CON_CS, *spi))
    {
+      dashboard.sd("Card unavailable");
       Serial.println("Card Mount Failed");
       return;
    }
 
-   sensorRead(); 
+   sampleForDashboard();
    delay(1000);
    SD_sendData(); // Send data to SD Card
 
@@ -1611,7 +1644,7 @@ void handleMQTTLoop()
 
    if (sendDataMQTT)
    {
-      sensorRead();
+      sampleForDashboard();
       publishLiveTopics();
       sendDataMQTT = false;
    }
@@ -1623,7 +1656,7 @@ void handleOSCLoop()
 
    if (sendDataOSC)
    {
-      sensorRead();
+      sampleForDashboard();
       publishLiveOsc();
       sendDataOSC = false;
    }

@@ -1,3 +1,4 @@
+#include <dashboard_state.h>
 #include <Arduino.h>
 #include <lora_functions.h>
 #include "lora_power.h"
@@ -306,12 +307,14 @@ void onEvent(ev_t ev)
       Serial.println(F("EV_BEACON_TRACKED"));
       break;
    case EV_JOINING:
+      dashboard.log("INFO", "OTAA join started");
       // Also handle a fresh join initiated by LMIC itself (session loss).
       loraJoined = false;
       joinStarted = millis();
       Serial.println(F("EV_JOINING"));
       break;
    case EV_JOINED:
+      dashboard.log("INFO", "OTAA joined");
    {
       Serial.println(F("EV_JOINED"));
 
@@ -369,6 +372,7 @@ void onEvent(ev_t ev)
        ||     break;
        */
    case EV_JOIN_FAILED:
+      dashboard.log("WARN", "Join round failed");
       Serial.println(F("EV_JOIN_FAILED"));
       loraJoinFailed = true;
       // Scheduled retries are handled in the main loop, without a reboot.
@@ -389,6 +393,23 @@ void onEvent(ev_t ev)
          Serial.print(F("Received "));
          Serial.print(LMIC.dataLen);
          Serial.println(F(" bytes of payload"));
+      }
+      if (LMIC.txrxFlags & TXRX_LENERR) {
+         dashboard.log("WARN", "Frame length error");
+      } else {
+         ++dashboard.sent;
+         dashboard.sentAt = millis();
+         dashboard.ack = LMIC.txrxFlags & TXRX_ACK;
+         dashboard.frame = LMIC.seqnoUp ? LMIC.seqnoUp - 1 : 0;
+         if (layoutState == LayoutState::Sending) dashboard.layout = true;
+         dashboard.log("TX", "%s %s", layoutState == LayoutState::Sending ? "Layout" : "Readings",
+                       dashboard.ack ? "acknowledged" : "sent, unconfirmed");
+         if (LMIC.txrxFlags & (TXRX_DNW1 | TXRX_DNW2)) {
+            ++dashboard.downlinks;
+            dashboard.rssi = LMIC.rssi - RSSI_OFF;
+            dashboard.snr = LMIC.snr / 4.0f;
+            dashboard.log("RX", "Downlink %d dBm", dashboard.rssi);
+         }
       }
       // LMIC also emits EV_TXCOMPLETE when frame construction failed.
       if (LMIC.txrxFlags & TXRX_LENERR)
@@ -435,12 +456,18 @@ void onEvent(ev_t ev)
        */
    case EV_TXSTART:
       txStarted = millis();
+      dashboard.freq = LMIC.freq;
+      dashboard.dr = LMIC.dndr;
+      dashboard.power = LMIC.radio_txpow;
+      dashboard.log("TX", "%s %lu Hz DR%u %d dBm", loraJoined ? "Data" : "Join",
+                    (unsigned long)LMIC.freq, LMIC.dndr, LMIC.radio_txpow);
       if (layoutState == LayoutState::Queued)
          layoutState = LayoutState::Sending;
       Serial.printf("EV_TXSTART: %lu Hz DR%u %d dBm\n",
                     (unsigned long)LMIC.freq, LMIC.datarate, LMIC.radio_txpow);
       break;
    case EV_TXCANCELED:
+      dashboard.log("WARN", "Transmission canceled");
       layoutState = LayoutState::Idle;
       if (!userWakeup) gotoSleep = true;
       Serial.println(F("EV_TXCANCELED"));
@@ -450,6 +477,7 @@ void onEvent(ev_t ev)
       break;
    case EV_JOIN_TXCOMPLETE:
       ++loraJoinAttempts;
+      dashboard.log("WARN", "No JoinAccept, attempt %u", loraJoinAttempts);
       Serial.printf("EV_JOIN_TXCOMPLETE: no JoinAccept (attempt %u)\n", loraJoinAttempts);
       displayRefresh = true;
 #if !defined(CFG_eu868)
