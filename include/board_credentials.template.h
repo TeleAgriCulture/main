@@ -22,20 +22,13 @@
 //     3. Build & flash, picking your LoRa region as the env:
 //           pio run -e EU -t upload      (or US / AU / AS / JP / KR / IN)
 //
-//  Example values (format reference):
-//     boardID       1014 (your boards number on the teleagriculture platform)
-
-//     API_KEY       "fkYauyaxirkYjSKrzR8lzKuVnak4l2nV"   (32 chars)
-//     bearear token for SSL connection to website
-
-//     Lora TTN credentials (for LoRaWAN OTAA connection to The Things Network):
-//     OTAA_APPEUI   "0000000000000000"                   (16 hex, usually zeros)
-//     OTAA_DEVEUI   "70B3D57ED005D967"                   (16 hex)
-//     OTAA_APPKEY   "EDA96CD96FC5A6C31CCC77D65284C6A4"   (32 hex)
-//     If you don't use LoRa, leave the OTAA_* placeholders as zeros.
+//  Use your kit's four-digit ID and 32-character API key.
+//  Enter the OTAA EUIs as 16 hex digits and the AppKey as 32 hex digits.
+//  For a kit without LoRa use zeros for all three OTAA fields.
+//  Keep real values only in the ignored board_credentials.h.
 // =============================================================================
 
-inline int boardID = __BOARD_ID__;                  // e.g. 1014
+inline int boardID = __BOARD_ID__;
 inline String version = "Firmware Version " TAC_VERSION;
 inline String API_KEY = "__API_KEY__";              // 32-char API key from the TAC app
 inline String lora_fqz = CUSTOM_LORA_FQZ;
