@@ -40,6 +40,30 @@ int main()
         assert(fresh.devNonce == 42 && fresh.datarate == 5);
     }
 
+    // 10-minute logging continues through a 37-minute radio pause.
+    LogSchedule log = {};
+    assert(log.due(0));
+    log.advance(0, 10 * minuteUs);
+    assert(log.sleepFor(2 * minuteUs, minuteUs) == minuteUs);
+    assert(!log.due(3 * minuteUs));
+    const auto radioAt = 37 * minuteUs;
+    uint64_t wake = 3 * minuteUs;
+    unsigned records = 1;
+    while (wake < radioAt) {
+        wake += log.sleepFor(wake, radioAt - wake);
+        if (log.due(wake)) {
+            ++records;
+            log.advance(wake + 2 * 1000000ULL, 10 * minuteUs);
+            assert(!log.due(wake + 2 * 1000000ULL));
+        }
+    }
+    assert(records == 4 && wake == radioAt && log.next == 40 * minuteUs);
+    // A long blocking operation skips missed slots without a burst of writes.
+    assert(log.sleepFor(65 * minuteUs, minuteUs) == 0);
+    log.advance(65 * minuteUs, 10 * minuteUs);
+    assert(log.next == 70 * minuteUs);
+    assert(log.sleepFor(65 * minuteUs, 5 * minuteUs) == 5 * minuteUs);
+
     // Times in LMIC ticks. A button can wake the node before the timer.
     assert(rebase(150, 100, 8, 15) == 43);
     assert(rebase(150, 100, 8, 50) == 8);

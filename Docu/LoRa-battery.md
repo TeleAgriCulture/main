@@ -13,10 +13,17 @@ for testing.
   samples at the configured upload interval, including during retry pauses.
   The dashboard reads the latest sample even with the TFT and SD logging off.
   The first uplink uses the latest available sample.
-- A battery node samples only after joining or restoring a valid RTC session.
-  This includes button wakes and SD logging. Offline sampling is limited to
-  mains power. The board keeps its counters across deep sleep. A power cycle
-  starts a new session. Failed SD mounts do not cancel radio work.
+- Enable **Log to SD Card** for local recording at the configured upload
+  interval, including before a join and when the radio is missing. Both
+  power modes use this setting. On battery, the next SD slot and the next
+  radio deadline are stored separately in RTC memory. The earlier one wakes
+  the board. A radio-only wake does not create an extra record.
+- Without logging or a mountable card, battery nodes defer measurement until
+  a join or session restore. If logging is enabled, the next slot retries
+  the card. An unavailable card does not block the radio. An active TX/RX
+  can delay a measurement until the receive windows close.
+- The board keeps its counters across deep sleep. A power cycle starts a
+  new session.
 - The 3.3 V rail supplies the radio and sensors together. Deferring a sensor
   read avoids the 5 V rail and sensor warm-up routines during an unsuccessful
   join. It cannot isolate loads on the shared rail.
@@ -84,9 +91,10 @@ open throughout a retry test or observe externally.
    the optional layout. Check that the next timer wake increments the uplink
    frame counter without a fresh join.
 2. With poor coverage, check the SF and retry sequence above. Check that the
-   5 V rail stays off until a successful join.
-3. Enable SD logging, then repeat without coverage. Verify no records before
-   joining and no extra join before the stored retry deadline.
+   5 V rail stays off until a successful join with logging disabled.
+3. Enable SD logging, then repeat without coverage. Verify one record per
+   interval and no extra join before the stored retry deadline. Remove the
+   card and check that radio attempts continue without offline sensor reads.
 4. Trigger an early button wake. Check display operation and that radio
    duty-cycle waits are preserved. Compare current draw during boot, RX,
    and deep sleep with a 2.00 board under the same conditions.

@@ -41,6 +41,20 @@ inline bool lowBattery(float volts) {
     return volts >= 1.0f && volts < 3.2f;
 }
 
+// Absolute RTC deadlines keep intermediate radio wakes from moving SD slots.
+struct LogSchedule {
+    uint64_t next;
+    bool due(uint64_t now) const { return now >= next; }
+    void advance(uint64_t now, uint64_t period) {
+        if (!next) next = now + period;
+        else if (due(now)) next += (1 + (now - next) / period) * period;
+    }
+    uint64_t sleepFor(uint64_t now, uint64_t radioWait) const {
+        if (due(now)) return 0;
+        return next - now < radioWait ? next - now : radioWait;
+    }
+};
+
 // LMIC deadlines are relative to the old boot. Subtract elapsed RTC time once,
 // then express the remaining wait in the new boot's tick domain.
 inline int32_t rebase(int32_t deadline, int32_t saved, int32_t now, uint64_t elapsedTicks) {

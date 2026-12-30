@@ -133,7 +133,7 @@ void handleOSCLoop();
 
 static bool radioReady = false;
 static bool sampleReady = false;
-static uint32_t sampleAt = 0;
+static RTC_DATA_ATTR LoraPower::LogSchedule logSchedule = {};
 static uint32_t radioRetryAt = 0;
 static RTC_DATA_ATTR LoraPower::LayoutRetry layoutRetry = {};
 static uint64_t samplePeriodUs()
@@ -712,22 +712,40 @@ void connectIfWifi()
 
 // A local measurement is independent of gateway availability. Reuse it if
 // this wake also joins, so a sensor or SD record is never duplicated.
-static void sampleLoRa()
+static void sampleLoRa(bool required)
 {
+   const uint64_t now = esp_clk_rtc_time();
+   const bool slot = logSchedule.due(now);
+   if (slot) logSchedule.advance(now, samplePeriodUs());
+
+   bool mounted = false;
+   if (slot && saveDataSDCard)
+   {
+      mounted = SD.begin(SPI_CON_CS, *spi) && SD.cardType() != CARD_NONE;
+      if (!mounted)
+      {
+         SD.end();
+         Serial.println("Card unavailable, continuing with LoRa");
+      }
+   }
+   if (!required && !mounted) return;
+
    sensorRead();
    sampleReady = true;
-   sampleAt = millis();
    if (!useBattery) displayRefresh = true;
-   if (saveDataSDCard)
+   if (mounted)
    {
-      if (SD.begin(SPI_CON_CS, *spi))
-      {
-         SD_sendData();
-         SD.end();
-      }
-      else
-         Serial.println("Card mount failed, continuing with LoRa");
+      SD_sendData();
+      SD.end();
    }
+}
+
+static uint64_t sleepUntilLogOrRadio(uint64_t waitUs)
+{
+   if (!saveDataSDCard) return waitUs;
+   // A log slot may have become due during the receive windows.
+   const uint64_t sleepUs = logSchedule.sleepFor(esp_clk_rtc_time(), waitUs);
+   return sleepUs ? sleepUs : 1000ULL;
 }
 
 #if defined(CFG_eu868)
@@ -740,7 +758,7 @@ static void waitForRadio(uint64_t waitUs)
    {
       joinRetryAt = esp_clk_rtc_time() + waitUs;
       if (!userWakeup || gotoSleep)
-         enterDeepSleep(waitUs);
+         enterDeepSleep(sleepUntilLogOrRadio(waitUs));
    }
    radioRetryAt = millis() + (waitUs + 999) / 1000;
    radioReady = false;
@@ -749,8 +767,9 @@ static void waitForRadio(uint64_t waitUs)
 void setupLoRaIfNeeded()
 {
    sendDataLoRa = true;
-   if (!useBattery && !sampleReady)
-      sampleLoRa();
+   if ((!useBattery && !sampleReady) ||
+       (saveDataSDCard && logSchedule.due(esp_clk_rtc_time())))
+      sampleLoRa(!useBattery);
 
    const uint64_t now = esp_clk_rtc_time();
    if (useBattery && joinRetryAt > now)
@@ -1197,20 +1216,20 @@ static uint32_t loraLayoutHash = 0;
 
 void handleLoraLoop()
 {
-   // Keep the mains-powered dashboard current even without a gateway or SD card.
-   // Defer a blocking SD/sensor read until the current RX windows have closed.
-   if (!useBattery && (!radioReady || !loraJoined) &&
+   // An offline logging wake must not bring the radio deadline forward.
+   // Defer blocking reads until both receive windows have closed.
+   if ((saveDataSDCard || (!useBattery && (!radioReady || !loraJoined))) &&
        (!radioReady || !(LMIC.opmode & OP_TXRXPEND)) &&
-       millis() - sampleAt >= samplePeriodUs() / 1000)
-      sampleLoRa();
+       logSchedule.due(esp_clk_rtc_time()))
+      sampleLoRa(!useBattery);
 
    if (!radioReady)
    {
       if (useBattery && gotoSleep)
       {
          const uint64_t now = esp_clk_rtc_time();
-         const uint64_t wait = joinRetryAt > now ? joinRetryAt - now : samplePeriodUs();
-         enterDeepSleep(wait);
+         if (joinRetryAt > now)
+            enterDeepSleep(sleepUntilLogOrRadio(joinRetryAt - now));
       }
       if (int32_t(millis() - radioRetryAt) >= 0)
          setupLoRaIfNeeded();
@@ -1283,7 +1302,7 @@ void handleLoraLoop()
 
    if (sendDataLoRa && layoutState == LayoutState::Idle && LMIC_queryTxReady())
    {
-      if (!sampleReady) sampleLoRa();
+      if (!sampleReady) sampleLoRa(true);
       sampleReady = false;
       sendDataLoRa = false;
       if (!userWakeup) gotoSleep = false;
@@ -1344,7 +1363,7 @@ void handleLoraLoop()
    {
       saveLORA_State();
       saveLMICToRTC();
-      enterDeepSleep(samplePeriodUs());
+      enterDeepSleep(sleepUntilLogOrRadio(samplePeriodUs()));
    }
 }
 
