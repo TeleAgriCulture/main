@@ -15,7 +15,7 @@ static RTC_DATA_ATTR uint64_t savedRtcUs = 0;
 static RTC_DATA_ATTR ostime_t savedTicks = 0;
 uint32_t joinStarted = 0, txStarted = 0;
 bool loraJoinFailed = false;
-uint8_t loraJoinAttempts = 0; // join requests without JoinAccept since boot
+uint8_t loraJoinAttempts = 0; // join requests without JoinAccept in this round
 
 // Probe the LoRa SPI bus for an SX127x radio before LMIC is initialized.
 // The LoRa module sits on the default ESP32-S3 FSPI pins (the same bus LMIC
@@ -437,7 +437,8 @@ void onEvent(ev_t ev)
       txStarted = millis();
       if (layoutState == LayoutState::Queued)
          layoutState = LayoutState::Sending;
-      Serial.println(F("EV_TXSTART"));
+      Serial.printf("EV_TXSTART: %lu Hz DR%u %d dBm\n",
+                    (unsigned long)LMIC.freq, LMIC.datarate, LMIC.radio_txpow);
       break;
    case EV_TXCANCELED:
       layoutState = LayoutState::Idle;
@@ -450,8 +451,10 @@ void onEvent(ev_t ev)
    case EV_JOIN_TXCOMPLETE:
       ++loraJoinAttempts;
       Serial.printf("EV_JOIN_TXCOMPLETE: no JoinAccept (attempt %u)\n", loraJoinAttempts);
-      if (scheduledJoin(useBattery) && loraJoinAttempts >= joinAttemptLimit)
-         loraJoinFailed = true;
+      displayRefresh = true;
+#if !defined(CFG_eu868)
+      if (useBattery && loraJoinAttempts >= 6) loraJoinFailed = true;
+#endif
       break;
    default:
       Serial.print(F("Unknown event: "));

@@ -9,31 +9,36 @@ inline uint32_t backoffMinutes(uint8_t failures) {
     return 15U << (failures < 4 ? failures : 4);
 }
 
-inline uint8_t euJoinSF(uint8_t step) {
-    return step < 5 ? 7 + step : 12;
-}
+// Save only the next EU868 join selection, never LMIC scheduler pointers.
+struct JoinResume {
+    uint16_t remainingChannels;
+    uint16_t devNonce;
+    uint8_t channel;
+    uint8_t rate;
+    uint8_t attempts;
 
-inline bool euJoinRoundFailed(uint8_t failures) {
-    return failures >= 6; // SF7 through SF12 inclusive
-}
-
-inline uint32_t euJoinPauseMinutes(uint8_t failures) {
-    // Reach SF12 promptly, then conserve the battery on an extended outage.
-    constexpr uint16_t minutes[] = {2, 3, 5, 8, 15, 30, 60, 120, 240};
-    return minutes[failures < 8 ? failures : 8];
-}
+    template<class Radio> void save(const Radio &radio, uint8_t count) {
+        remainingChannels = radio.channelShuffleMap;
+        devNonce = radio.devNonce;
+        channel = radio.txChnl;
+        rate = radio.datarate;
+        attempts = count;
+    }
+    template<class Radio> uint8_t restore(Radio &radio) {
+        if (!attempts) return 0;
+        radio.channelShuffleMap = remainingChannels;
+        radio.devNonce = devNonce;
+        radio.txChnl = channel;
+        radio.datarate = rate;
+        const uint8_t count = attempts;
+        attempts = 0;
+        return count;
+    }
+};
 
 inline bool lowBattery(float volts) {
     // The existing battery gauge reports empty at 3.2 V. USB-only boards read 0.
     return volts >= 1.0f && volts < 3.2f;
-}
-
-inline bool localSample(bool battery, bool manual, bool logging) {
-    return !battery || manual || logging;
-}
-
-inline uint64_t sleepFor(uint64_t remaining, uint64_t interval, bool logging) {
-    return logging && interval < remaining ? interval : remaining;
 }
 
 // LMIC deadlines are relative to the old boot. Subtract elapsed RTC time once,

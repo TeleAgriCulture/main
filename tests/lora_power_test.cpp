@@ -6,12 +6,6 @@
 int main()
 {
     using namespace LoraPower;
-    assert(!localSample(true, false, false));
-    assert(localSample(true, true, false));
-    assert(localSample(true, false, true));
-    assert(localSample(true, true, true));
-    assert(localSample(false, false, false)); // mains, dashboard only
-    assert(localSample(false, false, true));
     assert(!lowBattery(0.0f));
     assert(lowBattery(3.19f));
     assert(!lowBattery(3.20f));
@@ -20,25 +14,31 @@ int main()
     const unsigned pauses[] = {15, 30, 60, 120, 240, 240};
     for (unsigned i = 0; i < 6; ++i) {
         assert(backoffMinutes(i) == pauses[i]);
-        assert(euJoinSF(i) == 7 + i);
     }
-    for (unsigned failures = 0; failures <= 8; ++failures)
-        assert(euJoinRoundFailed(failures) == (failures >= 6));
-    const unsigned euPauses[] = {2, 3, 5, 8, 15, 30, 60, 120, 240};
-    unsigned untilSF12 = 0;
-    for (unsigned i = 0; i < 9; ++i) {
-        assert(euJoinPauseMinutes(i) == euPauses[i]);
-        if (euJoinSF(i) < 12) untilSF12 += euJoinPauseMinutes(i);
-        else assert(euJoinSF(i) == 12);
-    }
-    assert(untilSF12 == 33);
-    assert(euJoinSF(255) == 12);
-    assert(euJoinPauseMinutes(255) == 240);
     assert(backoffMinutes(255) == 240);
-    const auto wait = 240 * minuteUs;
-    assert(sleepFor(wait, 10 * minuteUs, true) == 10 * minuteUs);
-    assert(sleepFor(wait, 10 * minuteUs, false) == wait);
-    assert(sleepFor(30 * minuteUs, 60 * minuteUs, true) == 30 * minuteUs);
+
+    // Mirror LMIC's EU868 selection after each missed request. The final
+    // request ends the round, so only 17 selections cross a sleep boundary.
+    struct Radio {
+        uint16_t channelShuffleMap, devNonce;
+        uint8_t txChnl, datarate;
+    };
+    JoinResume resume = {};
+    const uint16_t unused[] = {6, 4, 0};
+    for (uint8_t i = 1; i < 18; ++i) {
+        Radio next = {unused[i % 3], uint16_t(400 + i),
+                      uint8_t(i % 3), uint8_t(5 - i / 3)};
+        resume.save(next, i);
+        Radio boot = {};
+        assert(resume.restore(boot) == i);
+        assert(boot.channelShuffleMap == next.channelShuffleMap);
+        assert(boot.devNonce == next.devNonce);
+        assert(boot.txChnl == next.txChnl);
+        assert(boot.datarate == next.datarate);
+        Radio fresh = {7, 42, 1, 5};
+        assert(!resume.restore(fresh));
+        assert(fresh.devNonce == 42 && fresh.datarate == 5);
+    }
 
     // Times in LMIC ticks. A button can wake the node before the timer.
     assert(rebase(150, 100, 8, 15) == 43);

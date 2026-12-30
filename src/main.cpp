@@ -730,13 +730,17 @@ static void sampleLoRa()
    }
 }
 
+#if defined(CFG_eu868)
+static RTC_DATA_ATTR LoraPower::JoinResume joinResume = {};
+#endif
+
 static void waitForRadio(uint64_t waitUs)
 {
    if (useBattery)
    {
       joinRetryAt = esp_clk_rtc_time() + waitUs;
       if (!userWakeup || gotoSleep)
-         enterDeepSleep(LoraPower::sleepFor(waitUs, samplePeriodUs(), saveDataSDCard));
+         enterDeepSleep(waitUs);
    }
    radioRetryAt = millis() + (waitUs + 999) / 1000;
    radioReady = false;
@@ -745,7 +749,7 @@ static void waitForRadio(uint64_t waitUs)
 void setupLoRaIfNeeded()
 {
    sendDataLoRa = true;
-   if (LoraPower::localSample(useBattery, userWakeup, saveDataSDCard) && !sampleReady)
+   if (!useBattery && !sampleReady)
       sampleLoRa();
 
    const uint64_t now = esp_clk_rtc_time();
@@ -798,11 +802,9 @@ void setupLoRaIfNeeded()
       return;
    }
 #if defined(CFG_eu868)
-   // initJoinLoop has already chosen the join channel. Preserve that
-   // choice (setDrTxpow would set OP_NEXTCHNL and discard it).
-   const unsigned sf = LoraPower::euJoinSF(joinFailures);
-   LMIC.datarate = EU868_DR_SF7 - (sf - 7);
-   Serial.printf("%s OTAA: SF%u\n", useBattery ? "Battery" : "Mains", sf);
+   // LMIC initializes channels synchronously. The RTC deadline has elapsed.
+   if (useBattery) loraJoinAttempts = joinResume.restore(LMIC);
+   else joinResume.attempts = 0;
 #endif
 }
 
@@ -1208,13 +1210,18 @@ void handleLoraLoop()
       {
          const uint64_t now = esp_clk_rtc_time();
          const uint64_t wait = joinRetryAt > now ? joinRetryAt - now : samplePeriodUs();
-         enterDeepSleep(LoraPower::sleepFor(wait, samplePeriodUs(), saveDataSDCard));
+         enterDeepSleep(wait);
       }
       if (int32_t(millis() - radioRetryAt) >= 0)
          setupLoRaIfNeeded();
       return;
    }
 
+#if defined(CFG_eu868)
+   const uint8_t before = loraJoinAttempts;
+   // At the last channel of DR0, let LMIC dispatch EV_JOIN_FAILED next.
+   const bool lastChannel = LMIC.datarate == EU868_DR_SF12 && !LMIC.channelShuffleMap;
+#endif
    os_runloop_once();
    // A missing DIO edge must not leave the radio and sensor rail powered.
    // Drop the session instead of reusing an uncertain frame counter.
@@ -1230,28 +1237,44 @@ void handleLoraLoop()
    }
    if (!loraJoined)
    {
-      // Also bound the wait if a missing DIO interrupt prevents callbacks.
-      const uint32_t timeout = joinAttemptLimit == 1 ? 45000UL : 12UL * 60000UL;
-      if (scheduledJoin(useBattery) && (loraJoinFailed || millis() - joinStarted >= timeout))
+#if defined(CFG_eu868)
+      // EV_JOIN_TXCOMPLETE precedes nextJoinState. Only after the scheduler
+      // returns are the next channel, rate and randomized TX deadline valid.
+      const ostime_t now = os_getTime();
+      const int32_t untilTx = int32_t(uint32_t(LMIC.txend) - uint32_t(now));
+      if (useBattery && before != loraJoinAttempts && !lastChannel &&
+          !loraJoinFailed && untilTx > 0)
+      {
+         joinResume.save(LMIC, loraJoinAttempts);
+         const uint64_t delayUs = uint64_t(untilTx) * US_PER_OSTICK;
+         Serial.printf("Next OTAA: SF%u channel %u in %llu s\n",
+                       12 - LMIC.datarate, LMIC.txChnl, delayUs / 1000000ULL);
+         LMIC_shutdown();
+         waitForRadio(delayUs);
+         return;
+      }
+      // Idle duty-cycle waits can be long. Time only an active TX/RX.
+      const bool stalled = (LMIC.opmode & OP_TXRXPEND) && millis() - txStarted >= 45000UL;
+#else
+      const bool stalled = millis() - joinStarted >= 12UL * 60000UL;
+#endif
+      if (scheduledJoin(useBattery) && (loraJoinFailed || stalled))
       {
          LMIC_shutdown();
+         uint64_t wait = LoraPower::backoffMinutes(joinFailures) * LoraPower::minuteUs;
 #if defined(CFG_eu868)
-         uint64_t wait = LoraPower::euJoinPauseMinutes(joinFailures) * LoraPower::minuteUs;
          // A fresh LMIC_reset() loses band deadlines. Respect them across sleep,
          // even when an early SD or button wake occurs.
-         const ostime_t now = os_getTime();
          for (const auto &band : LMIC.bands)
          {
             const int32_t ticks = int32_t(uint32_t(band.avail) - uint32_t(now));
             if (ticks > 0)
                wait = max(wait, uint64_t(ticks) * US_PER_OSTICK);
          }
-#else
-         const uint64_t wait = LoraPower::backoffMinutes(joinFailures) * LoraPower::minuteUs;
 #endif
-         loraJoinFailed = true; // Include timeouts without an LMIC callback.
+         if (stalled) Serial.println("Join stalled, restarting after pause");
          displayRefresh = true;
-         if (joinFailures < 8) ++joinFailures;
+         if (joinFailures < 4) ++joinFailures;
          Serial.printf("No JoinAccept, retry in %llu seconds\n", wait / 1000000ULL);
          waitForRadio(wait);
       }

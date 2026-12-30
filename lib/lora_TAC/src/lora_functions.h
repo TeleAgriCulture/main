@@ -40,14 +40,6 @@ extern RTC_DATA_ATTR band_t RTC_LORAWAN_bands[MAX_BANDS];
 #endif
 
 extern RTC_DATA_ATTR lmic_t RTC_LMIC;
-// EU868 uses one request per retry interval on both power sources.
-// Other regions keep LMIC's native channel and rate sequence.
-#if defined(CFG_eu868)
-constexpr uint8_t joinAttemptLimit = 1;
-#else
-constexpr uint8_t joinAttemptLimit = 6;
-#endif
-
 inline bool scheduledJoin(bool battery)
 {
 #if defined(CFG_eu868)
