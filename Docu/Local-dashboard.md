@@ -1,6 +1,6 @@
 # Local dashboard
 
-On mains power, connect to the board's TAC_dash_XXXX access point and open
+Boards on mains power stay awake, with or without the TFT. Connect to the board's TAC_dash_XXXX access point and open
 http://192.168.4.1/ in a browser. The page works offline. Access ends when the
 board sleeps. Anyone with network access to this local server can read the
 measurements, connection status, station SSID (WiFi mode) and event history.
