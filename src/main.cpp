@@ -662,6 +662,8 @@ int wifi_sendData(void)
    return httpCode;
 }
 
+static RTC_DATA_ATTR uint8_t wifiFailures = 0;
+
 void connectIfWifi()
 {
    if (upload != "WIFI")
@@ -679,16 +681,45 @@ void connectIfWifi()
    // set callback that gets called when connecting to previous WiFi fails, and enters Access Point mode
    wifiManager.setAPCallback(configModeCallback);
 
+   // Battery: after a timer wake nobody is there to use the portal. Try briefly,
+   // then sleep. A button wake or a reset still opens it.
+   const bool unattended = useBattery && !userWakeup && esp_reset_reason() == ESP_RST_DEEPSLEEP;
+   if (unattended)
+   {
+      wifiManager.setEnableConfigPortal(false);
+      wifiManager.setConnectRetries(3);
+   }
+
    bool success = wifiManager.autoConnect(boardConfigSSID.c_str(), "enter123");
 
    if (!success)
    {
       Serial.println("Failed to connect");
+      // Firmware on trial has to restart, the bootloader then brings the old one back.
+      if (useBattery && !otaOnTrial())
+      {
+         // After the portal a 1 s sleep replaces the restart: new settings are
+         // loaded and the next try is unattended.
+         uint64_t wait = 1000000ULL;
+         if (unattended)
+         {
+            wait = LoraPower::backoffMinutes(wifiFailures) * LoraPower::minuteUs;
+            if (wifiFailures < 4) ++wifiFailures;
+         }
+         if (!configPortal_run) WiFi.mode(WIFI_OFF);
+         for (;;)
+         {
+            enterDeepSleep(wait); // returns only while a long press portal is open
+            delay(1000);          // the button task restarts the board afterwards
+         }
+      }
+      while (configPortal_run) delay(1000);
       ESP.restart();
    }
    else
    {
       Serial.println("Connected");
+      wifiFailures = 0;
 
       if (upload == "WIFI")
          sendDataWifi = true;
