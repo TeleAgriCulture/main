@@ -11,7 +11,7 @@
 #include <hal/hal.h>
 #include <LoraMessage.h>
 
-#ifdef TAC_TEST_EU_JOIN_16DBM
+#if defined(CFG_eu868)
 RTC_DATA_ATTR LinkHealth linkHealth = {};
 static bool probeInFlight = false;
 static uint32_t downBeforeTx = 0;
@@ -147,39 +147,11 @@ bool lora_sendData(void)
       for (int j = 0; j < sensor.returnCount && j < MEASURMENT_NUM; j++)
       {
          const Measurement &measurement = sensor.measurements[j];
-         const LoraEncoding encoding = loraEncodingFor(measurement.valueOrder);
-
-         if (isnan(measurement.value) || encoding == LORA_NONE)
+         if (!appendMeasurement(message, measurement))
             continue;
 
-         const uint8_t type = static_cast<uint8_t>(measurement.valueOrder);
-         const bool withIndex = measurement.repeated;
-
-         message.addUint8(withIndex ? (type | LORA_INDEX_FLAG) : type);
-         if (withIndex)
-            message.addUint8(measurement.index);
-
-         const double value = measurement.value;
-         switch (encoding)
-         {
-         case LORA_TEMPERATURE:
-            message.addTemperature(static_cast<float>(round(value * 100) / 100.0));
-            break;
-         case LORA_HUMIDITY:
-            message.addHumidity(static_cast<float>(round(value * 100) / 100.0));
-            break;
-         case LORA_UINT16:
-            message.addUint16(static_cast<uint16_t>(round(value)));
-            break;
-         case LORA_RAWFLOAT:
-            message.addRawFloat(static_cast<float>(round(value * 100) / 100.0));
-            break;
-         default:
-            break;
-         }
-
          Serial.printf("%s: #%u%s Value: %.2f\n", measurement.data_name.c_str(),
-                       (unsigned)type, withIndex ? " (indexed)" : "", value);
+                       (unsigned)measurement.valueOrder, measurement.repeated ? " (indexed)" : "", measurement.value);
       }
    }
 
@@ -189,60 +161,6 @@ bool lora_sendData(void)
       return do_send(message);
    }
    return false;
-}
-
-LoraEncoding loraEncodingFor(ValueOrder valueOrder)
-{
-   switch (valueOrder)
-   {
-   case VOLT:
-   case TEMP:
-   case DISTANCE:
-   case MGL:
-   case MSCM:
-   case PH:
-   case DBA:
-   case UV_I:
-   case ANGLE:
-   case FLAME_V:
-      return LORA_TEMPERATURE;
-   case HUMIDITY:
-      return LORA_HUMIDITY;
-   case TDSv:
-   case MOIS:
-   case LUX:
-   case AMBIENT:
-   case H2v:
-   case COv:
-   case CO2v:
-   case NO2v:
-   case NH3v:
-   case C4H10v:
-   case C3H8v:
-   case CH4v:
-   case C2H5OHv:
-   case ALTITUDE:
-   case RGB:
-   case RED_v:
-   case GREEN_v:
-   case BLUE_v:
-   case CLEAR_v:
-   case DIRECTION:
-   case BPM:
-      return LORA_UINT16;
-   case PRESSURE:
-   case MV:
-   case DEPTH:
-   case KOHM:
-   case SPEED:
-   case ACC_X:
-   case ACC_Y:
-   case ACC_Z:
-      return LORA_RAWFLOAT;
-   default:
-      // unknown to the decoder: a type byte without a value breaks the rest
-      return LORA_NONE;
-   }
 }
 
 LayoutState layoutState = LayoutState::Idle;
@@ -375,7 +293,7 @@ void onEvent(ev_t ev)
       loraJoinAttempts = 0;
       displayRefresh = true;
 
-#ifdef TAC_TEST_EU_JOIN_16DBM
+#if defined(CFG_eu868)
       probeInFlight = false;
       linkHealth.joined(esp_clk_rtc_time());
       LMIC_setAdrMode(1);
@@ -419,7 +337,7 @@ void onEvent(ev_t ev)
       Serial.println(F("EV_REJOIN_FAILED"));
       break;
    case EV_TXCOMPLETE:
-#ifdef TAC_TEST_EU_JOIN_16DBM
+#if defined(CFG_eu868)
       finishLinkCheck();
 #endif
       Serial.println(F("EV_TXCOMPLETE (includes waiting for RX windows)"));
@@ -494,10 +412,10 @@ void onEvent(ev_t ev)
        ||    break;
        */
    case EV_TXSTART:
-#if defined(TAC_TEST_EU_JOIN_16DBM)
-#if !defined(CFG_eu868)
+#if defined(TAC_TEST_EU_JOIN_16DBM) && !defined(CFG_eu868)
 #error "TAC_TEST_EU_JOIN_16DBM requires the EU868 region"
 #endif
+#if defined(CFG_eu868)
       // LMIC calls EV_TXSTART after channel selection, before SX1276 configPower().
       downBeforeTx = LMIC.seqnoDn;
       probeInFlight = loraJoined && LMIC.txCnt && LMIC.pendTxPort == 1;
@@ -507,6 +425,8 @@ void onEvent(ev_t ev)
          LMIC.txCnt = TXCONF_ATTEMPTS;
          dashboard.log("LINK", "Daily ACK requested");
       }
+#endif
+#if defined(TAC_TEST_EU_JOIN_16DBM)
       // Limit this bench test to OTAA. Leave band deadlines and ADR intact.
       if ((LMIC.opmode & OP_JOINING) && LMIC.adrTxPow >= 16 &&
           (LMIC.freq == 868100000UL || LMIC.freq == 868300000UL || LMIC.freq == 868500000UL))
@@ -524,7 +444,7 @@ void onEvent(ev_t ev)
                     (unsigned long)LMIC.freq, LMIC.datarate, LMIC.radio_txpow);
       break;
    case EV_TXCANCELED:
-#ifdef TAC_TEST_EU_JOIN_16DBM
+#if defined(CFG_eu868)
       probeInFlight = false;
 #endif
       dashboard.log("WARN", "Transmission canceled");
@@ -559,7 +479,7 @@ bool do_send(LoraMessage &message)
       Serial.printf("Readings exceed LMIC buffer (%d bytes)\n", message.getLength());
       return false;
    }
-#ifdef TAC_TEST_EU_JOIN_16DBM
+#if defined(CFG_eu868)
    const bool confirmed = linkHealth.due(esp_clk_rtc_time());
 #else
    const bool confirmed = false;
@@ -666,6 +586,11 @@ void loadLMICFromRTC()
    LMIC.globalDutyAvail = LoraPower::rebase(LMIC.globalDutyAvail, savedTicks, now, ticks);
 }
 
+#if defined(CFG_au915)
+// The negotiated dwell limit and MaxEIRP belong to this session only.
+static RTC_DATA_ATTR u1_t rtcAuTxParam = 0xFF;
+#endif
+
 // Function to store LMIC configuration to RTC Memory
 void saveLORA_State(void)
 {
@@ -684,6 +609,9 @@ void saveLORA_State(void)
    RTC_LORAWAN_adrAckReq = LMIC.adrAckReq;
    RTC_LORAWAN_rx1DrOffset = LMIC.rx1DrOffset;
    RTC_LORAWAN_rxDelay = LMIC.rxDelay;
+#if defined(CFG_au915)
+   rtcAuTxParam = LMIC.txParam;
+#endif
 
 #if (CFG_eu868)
    memcpy(RTC_LORAWAN_channelFreq, LMIC.channelFreq, MAX_CHANNELS * sizeof(u4_t));
@@ -703,6 +631,9 @@ void loadLORA_State()
 
    LMIC_setSession(RTC_LORAWAN_netid, RTC_LORAWAN_devaddr, RTC_LORAWAN_nwkKey, RTC_LORAWAN_artKey);
    LMIC_setSeqnoUp(RTC_LORAWAN_seqnoUp);
+#if defined(CFG_au915)
+   LMIC.txParam = rtcAuTxParam;
+#endif
    LMIC_setDrTxpow(RTC_LORAWAN_datarate, RTC_LORAWAN_adrTxPow);
    LMIC.seqnoDn = RTC_LORAWAN_seqnoDn;
    LMIC.dnConf = RTC_LORAWAN_dnConf;

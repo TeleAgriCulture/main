@@ -44,5 +44,15 @@ int main() {
     h.joined(start + 10 * day);
     assert(!h.rejoinDue() && h.rejoins == 1 && !h.ackAt);
     assert(!h.due(start + 10 * day) && h.due(start + 11 * day));
+    // A year of 10-minute wakes with one acknowledged probe per day.
+    checks = 0;
+    for (unsigned i = 1; i <= 365 * 144; ++i) {
+        const auto now = start + 10 * day + i * day / 144;
+        const bool probe = h.due(now);
+        if (probe) ++checks;
+        h.complete(now, probe, probe, probe);
+        assert(!h.rejoinDue());
+    }
+    assert(checks == 365 && h.ackAt == start + 375 * day);
     puts("Link health tests passed");
 }

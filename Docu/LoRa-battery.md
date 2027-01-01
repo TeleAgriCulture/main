@@ -1,9 +1,7 @@
 # LoRa battery operation
 
-This branch uses the existing **Battery Mode** setting in Board Setup. Plugging in
-USB does not change it. The firmware version and uplink format are unchanged.
-The published 2.00 binaries predate these changes. Build this branch from source
-for testing.
+Firmware 2.00 in release v2.0 uses the **Battery Mode** setting in Board Setup.
+Plugging in USB does not change it. The earlier v2.00 tag predates these changes.
 
 ## Sampling and power
 
@@ -118,10 +116,11 @@ Use a conducted test setup or verify compliance before radiating. In the
 868–868.6 MHz band the limit is 25 mW ERP (about 16.13 dBm EIRP). Include
 antenna gain, feed losses and transmitter tolerance. See [EU 2025/105, row 48](https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj/eng).
 
-### Link monitoring in the same test image
+## EU868 link monitoring
 
-The test forces ADR and LMIC link checking on for stationary use, regardless
-of the stored ADR checkbox. It leaves the saved setting unchanged. A JoinAccept
+Release builds use normal LMIC join power (14 dBm). The optional bench flag only changes join power.
+EU868 enables ADR and LMIC link checking for stationary use, regardless
+of the ADR checkbox. The saved setting stays unchanged. A JoinAccept
 starts the contact timer. After 24 hours without a valid downlink, the next
 regular FPort 1 readings request an ACK. FPort 2 stays unconfirmed. There is
 no additional wake or dedicated test packet. A received ACK or another valid

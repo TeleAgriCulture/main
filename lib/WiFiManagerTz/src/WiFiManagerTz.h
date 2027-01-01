@@ -55,6 +55,7 @@ Arg 39: ntp-server-interval = '60'
 
 #pragma once
 
+#include <kit_identity.h>
 #include "prefs.hpp"
 #include "NTP.hpp"
 #include "TZ.hpp"
@@ -420,7 +421,7 @@ namespace WiFiManagerNS
     TimeConfHTML += "<div><label for='BoardID'>Board ID:</label>"
                     "<input type='text' id='BoardID' name='BoardID' pattern='^(1[0-9]{3}|199[0-9])$' "
                     "title='Enter 4 digit Board ID' value=" +
-                    String(boardID) + " required>";
+                    String(boardID) + (KitIdentity::provisioned ? " readonly>" : " required>");
     TimeConfHTML += "<label for='API_KEY'>API KEY:</label>"
                     "<input type='text' id='API_KEY' name='API_KEY' pattern='^[A-Za-z0-9]{32}$' "
                     "title=' Enter Bearer token' value=" +
@@ -613,6 +614,26 @@ namespace WiFiManagerNS
 
   void handleValues()
   {
+    // Check before changing any preferences or connector assignments.
+    const int requested = getIntArg("BoardID", boardID);
+    if (requested != boardID)
+    {
+      const String api = getStringArg("API_KEY");
+      const String dev = getStringArg("OTAA_DEVEUI");
+      const String key = getStringArg("OTAA_APPKEY");
+      const bool noLora = dev == "0000000000000000" && key == "00000000000000000000000000000000";
+      if (!KitIdentity::allowPortal(KitIdentity::provisioned, boardID, requested,
+            api.length() == 32 && api != API_KEY,
+            dev.length() == 16 && !dev.equalsIgnoreCase(OTAA_DEVEUI) && dev != "0000000000000000",
+            key.length() == 32 && !key.equalsIgnoreCase(OTAA_APPKEY) && key != "00000000000000000000000000000000",
+            noLora && getStringArg("upload", upload) != "LORA"))
+      {
+        _wifiManager->server->send(400, "text/plain", KitIdentity::provisioned
+          ? "This firmware is assigned to one kit. Flash the new kit ID first."
+          : "Use the new kit's API key and LoRa credentials, or zero both DevEUI and AppKey for WiFi only.");
+        return;
+      }
+    }
     bool success = true;
     bool _NTPEnabled = NTPEnabled;
 
@@ -1093,7 +1114,7 @@ namespace WiFiManagerNS
 
   void handleBoardSettings()
   {
-    boardID = getIntArg("BoardID");
+    boardID = getIntArg("BoardID", boardID);
   }
 
   void handleI2CSettings()

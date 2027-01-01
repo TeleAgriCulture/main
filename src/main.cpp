@@ -1286,7 +1286,7 @@ void handleLoraLoop()
       waitForRadio(60 * LoraPower::minuteUs);
       return;
    }
-#ifdef TAC_TEST_EU_JOIN_16DBM
+#if defined(CFG_eu868)
    // Only abandon a session outside LMIC callbacks, after all RX/MAC jobs.
    if (loraJoined && linkHealth.rejoinDue() && LMIC_queryTxReady())
    {

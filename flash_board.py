@@ -31,12 +31,8 @@ Examples:
     python flash_board.py 1014 --source api --api-url https://<app host>
     (or set TAC_API_URL instead of --api-url)
 
-Re-flashing a board with a DIFFERENT Kit ID:
-    The board stores its config (boardID, API key, WiFi, sensors) in flash
-    (SPIFFS + NVS). A normal upload does NOT touch those partitions, so the
-    OLD stored boardID overrides the newly compiled one at runtime - the board
-    keeps its previous identity. Use --erase to wipe stored config first so the
-    new Kit ID actually takes effect (this also clears the saved WiFi network).
+A personalized flash replaces the stored identity on a Kit ID change.
+Use --erase for a factory reset including WiFi, sensors and calibration.
 """
 
 import argparse
@@ -257,7 +253,7 @@ def resolve_env(region, override):
     return env
 
 
-def render_header(board, destination=HEADER_PATH):
+def render_header(board, destination=HEADER_PATH, *, personalized=False):
     if not TEMPLATE_PATH.exists():
         sys.exit(f"ERROR: template not found: {TEMPLATE_PATH}")
     text = TEMPLATE_PATH.read_text(encoding="utf-8")
@@ -285,6 +281,8 @@ def render_header(board, destination=HEADER_PATH):
     if leftover:
         sys.exit(f"ERROR: unreplaced placeholder(s) remain: {leftover}")
 
+    if personalized:
+        text = f"#define TAC_PROVISIONED_ID {int(board['kit_id'])}\n" + text
     destination.write_text(text, encoding="utf-8")
 
 
@@ -294,9 +292,7 @@ def main():
     ap.add_argument("--port", help="Serial upload port (e.g. COM7). Default: PIO autodetect.")
     ap.add_argument("--env", help="Override PlatformIO env / LoRa region (EU, US, AU, AS, JP, KR, IN).")
     ap.add_argument("--erase", action="store_true",
-                    help="Full chip erase before flashing. Wipes stored config + WiFi so a "
-                         "different Kit ID actually takes effect (required when re-flashing a "
-                         "board with a new ID).")
+                    help="Factory reset before flashing. Clears WiFi, sensors and calibration.")
     ap.add_argument("--no-upload", action="store_true", help="Generate header and build, but do not upload.")
     ap.add_argument("--dry-run", action="store_true", help="Show the plan without touching files or flashing.")
     ap.add_argument("--source", choices=("csv", "api"), default="csv",
@@ -328,7 +324,7 @@ def main():
         print(f"-- dry-run: would render header and run PlatformIO target '{target}' --")
         return
 
-    render_header(board)
+    render_header(board, personalized=True)
     print(f"   Wrote  : {HEADER_PATH.relative_to(ROOT)}")
 
     def run_pio(cmd):
@@ -339,7 +335,7 @@ def main():
             sys.exit("ERROR: 'pio' not found. Run from a terminal where PlatformIO is on PATH "
                      "(or use the PlatformIO IDE terminal).")
 
-    # Full chip erase first, so stale stored config can't override the new Kit ID.
+    # Optional factory reset.
     if args.erase:
         erase_cmd = ["pio", "run", "-e", env, "-t", "erase"]
         if args.port:

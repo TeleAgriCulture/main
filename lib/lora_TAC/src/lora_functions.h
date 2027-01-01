@@ -65,18 +65,7 @@ void os_getDevKey(u1_t *buf);
 
 bool lora_sendData(void);
 
-// How a kind of value is packed in a LoRa uplink (TTN_JS/ttn_encoder.js).
-enum LoraEncoding : uint8_t
-{
-   LORA_NONE,
-   LORA_TEMPERATURE, // int16 / 100
-   LORA_HUMIDITY,    // uint16 / 100
-   LORA_UINT16,
-   LORA_RAWFLOAT
-};
-// Set on a type byte when the value's index byte follows it.
-#define LORA_INDEX_FLAG 0x80
-LoraEncoding loraEncodingFor(ValueOrder valueOrder);
+#include "tac_payload.h"
 
 enum class LayoutState { Idle, AfterReadings, Ready, Queued, Sending, Done };
 extern LayoutState layoutState;

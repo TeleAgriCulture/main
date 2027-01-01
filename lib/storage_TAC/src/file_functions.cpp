@@ -1,6 +1,8 @@
 #include <dashboard_state.h>
 #include <file_functions.h>
 #include "board_credentials.h"
+#include <kit_identity.h>
+#include <lora_functions.h>
 #include <init_Board.h>
 #include <debug_functions.h>
 #include <time_functions.h>
@@ -397,11 +399,39 @@ void save_Connectors()
    Serial.println("Saved Connector File");
 }
 
+static bool storeConfig(const JsonDocument &doc)
+{
+   if (doc.overflowed()) return false;
+   const char *tmp = "/board_config.tmp";
+   File file = SPIFFS.open(tmp, "w");
+   if (!file) return false;
+   const size_t expected = measureJson(doc);
+   const size_t written = serializeJson(doc, file);
+   file.flush();
+   const bool complete = written == expected && file.size() == expected;
+   file.close();
+   if (!complete) return false;
+   const char *path = "/board_config.json";
+   const char *backup = "/board_config.prev";
+   if (SPIFFS.exists(path))
+   {
+      if (SPIFFS.exists(backup) && !SPIFFS.remove(backup)) return false;
+      if (!SPIFFS.rename(path, backup)) return false;
+   }
+   if (!SPIFFS.rename(tmp, path))
+   {
+      if (SPIFFS.exists(backup)) SPIFFS.rename(backup, path);
+      return false;
+   }
+   if (SPIFFS.exists(backup)) SPIFFS.remove(backup);
+   return true;
+}
+
 void save_Config(void)
 {
    Serial.println("saveConfig start");
 
-   DynamicJsonDocument doc(1152); // heap, not stack
+   DynamicJsonDocument doc(2048);
 
    doc["BoardID"] = boardID;
    doc["useBattery"] = useBattery;
@@ -438,16 +468,7 @@ void save_Config(void)
    doc["osc_ip"] = osc_ip.length() ? osc_ip : "";
    doc["osc_port"] = static_cast<int>(osc_port);
 
-   File configFile = SPIFFS.open("/board_config.json", "w");
-   if (!configFile)
-   {
-      Serial.println("failed to open config file for writing");
-      return;
-   }
-   serializeJson(doc, configFile);
-   configFile.close();
-
-   Serial.println("Saved Config File");
+   Serial.println(storeConfig(doc) ? "Saved Config File" : "Config write failed");
 }
 
 void load_Config(void)
@@ -455,6 +476,13 @@ void load_Config(void)
    if (!SPIFFS.begin())
    {
       Serial.println("failed to mount FS");
+      forceConfig = true;
+      return;
+   }
+   // Recover if power failed between the two renames.
+   if (!SPIFFS.exists("/board_config.json") && SPIFFS.exists("/board_config.prev") &&
+       !SPIFFS.rename("/board_config.prev", "/board_config.json"))
+   {
       forceConfig = true;
       return;
    }
@@ -478,7 +506,7 @@ void load_Config(void)
    buf[nread] = '\0';
    configFile.close();
 
-   DynamicJsonDocument doc(1152); // heap, not stack
+   DynamicJsonDocument doc(2048);
    DeserializationError err = deserializeJson(doc, buf.get());
    if (err)
    {
@@ -487,6 +515,25 @@ void load_Config(void)
       return;
    }
 
+   // Update only the kit identity. Preserve other fields, including settings
+   // unknown to this firmware. A subsequent generic OTA reads this same file.
+   if (KitIdentity::replaceStored(KitIdentity::provisioned, doc["BoardID"].as<int>()))
+   {
+      doc["BoardID"] = boardID;
+      doc["API_KEY"] = API_KEY;
+      doc["OTAA_DEVEUI"] = OTAA_DEVEUI;
+      doc["OTAA_APPEUI"] = OTAA_APPEUI;
+      doc["OTAA_APPKEY"] = OTAA_APPKEY;
+      loraJoined = false;
+      RTC_LORAWAN_devaddr = 0;
+      if (!storeConfig(doc))
+      {
+         Serial.println("Kit identity migration failed, opening setup");
+         forceConfig = true;
+         return;
+      }
+      Serial.println("Stored new kit identity");
+   }
    if (doc.containsKey("BoardID"))
       boardID = doc["BoardID"].as<int>();
    if (doc.containsKey("useBattery"))

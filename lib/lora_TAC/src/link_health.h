@@ -32,6 +32,6 @@ struct LinkHealth {
     }
 };
 
-#ifdef TAC_TEST_EU_JOIN_16DBM
+#if defined(CFG_eu868)
 extern LinkHealth linkHealth;
 #endif

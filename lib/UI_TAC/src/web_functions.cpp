@@ -51,7 +51,7 @@ void handleDashboard(uint32_t nextMs, bool ready, int32_t retryMs, const char *r
          loraJoined ? "Joined" : loraJoinFailed ? "Join failed" : ready ? "Joining" : "Waiting";
       r["attempts"] = loraJoinAttempts;
       r["round"] = joinFailures;
-#ifdef TAC_TEST_EU_JOIN_16DBM
+#if defined(CFG_eu868)
       const uint64_t rtc = esp_clk_rtc_time();
       r["rejoins"] = linkHealth.rejoins;
       r["misses"] = linkHealth.misses;
