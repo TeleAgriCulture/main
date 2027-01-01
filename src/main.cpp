@@ -69,8 +69,12 @@
 #include <time_functions.h>
 #include <ui_functions.h>
 #include <web_functions.h>
+#include <dashboard_state.h>
 #include <calibrate_functions.h>
 #include <lora_functions.h>
+#include <lora_power.h>
+#include <link_health.h>
+#include <esp_private/esp_clk.h>
 
 #define LOG_TAG "MAIN"     // must be before debug_functions.h include
 #include <debug_functions.h>
@@ -106,7 +110,7 @@ void openConfig(void);
 void handleWakeupDisplay();
 
 void setUPWiFi();
-void wifi_sendData(void);
+int wifi_sendData(void);
 
 void connectIfWifi();
 void setupLoRaIfNeeded();
@@ -129,6 +133,16 @@ void handleSDLoop();
 void handleMQTTLoop();
 void handleOSCLoop();
 
+static bool radioReady = false;
+static bool sampleReady = false;
+static RTC_DATA_ATTR LoraPower::LogSchedule logSchedule = {};
+static uint32_t radioRetryAt = 0;
+static RTC_DATA_ATTR LoraPower::LayoutRetry layoutRetry = {};
+static uint64_t samplePeriodUs()
+{
+   return (uint64_t)max(1, (int)upload_interval) * uS_TO_MIN_FACTOR;
+}
+
 // Callbacks
 void configModeCallback(WiFiManager *myWiFiManager);
 void on_time_available(struct timeval *t);
@@ -145,6 +159,12 @@ String generateUniqueSSID(const char* prefix) {
   snprintf(ssid, sizeof(ssid), "%s_%02X%02X",
     prefix, (uint8_t)(chipid >> 40), (uint8_t)(chipid >> 32));
   return String(ssid);
+}
+
+static void sampleForDashboard()
+{
+   sensorRead();
+   dashboard.sample();
 }
 
 void setup()
@@ -169,9 +189,6 @@ void setup()
    load_Config();     // load config Data
    load_Cal();        // load calibration data
 
-   initDisplayIfNeeded();
-   handleWakeupDisplay();
-
    // Reset reason helps to tell a brownout (weak battery) from a crash
    const esp_reset_reason_t resetReason = esp_reset_reason();
    Serial.printf("Reset reason: %s\n", resetReasonStr(resetReason));
@@ -184,9 +201,23 @@ void setup()
    {
       Serial.printf("Brownout in battery mode -> deep sleep for %u min before next try\n",
                     (unsigned)BROWNOUT_SLEEP_MIN);
-      drd->stop(); // otherwise the reset flag would look like a double reset later
       enterDeepSleep((uint64_t)BROWNOUT_SLEEP_MIN * uS_TO_MIN_FACTOR);
    }
+
+   // Check before switching on the shared sensor/radio rail or the display.
+   if (useBattery && upload == "LORA" && !forceConfig)
+   {
+      float volts = 0;
+      for (int i = 0; i < 8; ++i) volts += getBatteryVoltage() / 8;
+      if (LoraPower::lowBattery(volts))
+      {
+         Serial.printf("LoRa battery %.2f V: sleep for 60 min\n", volts);
+         enterDeepSleep(60 * LoraPower::minuteUs);
+      }
+   }
+   digitalWrite(SW_3V3, HIGH);
+   initDisplayIfNeeded();
+   handleWakeupDisplay();
 
    // Start the task to monitor the config button. Runs now in its own task, since there have been some issues with it
    // NOTE: a long press starts the config portal INSIDE this task, so WiFiManager,
@@ -246,9 +277,7 @@ void setup()
    Serial.println("----------------------------------------------");
 
    // LoRa fallback: if LoRa is selected but no OTAA credentials are stored,
-   // switch back to WiFi mode for this session. A missing or unsupported LoRa
-   // module no longer forces WiFi — it only triggers a serial warning, so boards
-   // with newer/unrecognized radios still attempt to use LoRa.
+   // switch back to WiFi mode for this session. Radio faults use a timed retry.
    if (upload == "LORA")
    {
       bool credsOk = (OTAA_DEVEUI != "0000000000000000") &&
@@ -272,19 +301,13 @@ void setup()
             delay(1500);
          }
       }
-      else if (!loRaModulePresent())
-      {
-         // Credentials are present, so we stay in LoRa mode. The probe did not
-         // see a supported SX127x (RegVersion != 0x12) — warn, but continue;
-         // transmissions may fail if the radio really is absent/incompatible.
-         Serial.println("WARNING: no supported LoRa module detected (RegVersion != 0x12) "
-                        "-> staying in LoRa mode, transmissions may fail");
-      }
    }
 
    connectIfWifi();
-   setupLoRaIfNeeded();
-   setupSDCardIfNeeded();
+   if (upload == "LORA")
+      setupLoRaIfNeeded();
+   else
+      setupSDCardIfNeeded();
    setupMQTTIfNeeded();
    setupOSCIfNeeded();
    setupWebpageIfNeeded();
@@ -296,16 +319,29 @@ void setup()
 
 void loop()
 {
+   // Service TX and both receive windows before any blocking display or HTTP work.
+   if (radioReady && !configPortal_run && (LMIC.opmode & OP_TXRXPEND))
+   {
+      handleLoraLoop();
+      vTaskDelay(1);
+      return;
+   }
    drd->loop(); // Process double reset detection
 
-   analogWrite(TFT_BL, backlight_pwm); // Set the backlight brightness of the TFT display
+   static int appliedPwm = -1;
+   const int pwm = useDisplay && (!useBattery || userWakeup || configPortal_run) ? backlight_pwm : 0;
+   if (pwm != appliedPwm)
+   {
+      analogWrite(TFT_BL, pwm);
+      appliedPwm = pwm;
+   }
 
    updateTimeHandle(); // Update time and handle periodic tasks (display & upload)
    handleButtonPresses();
 
    if (no_upload && !configPortal_run)
    {
-      sensorRead(); // Read sensor data
+      sampleForDashboard(); // Read sensor data
       no_upload = false;
 
       if (rtcEnabled == true)
@@ -323,10 +359,10 @@ void loop()
    if (upload == "WIFI" && !configPortal_run)
       handleWiFiLoop();
 
-   if (saveDataSDCard && !configPortal_run && tft)
+   if (saveDataSDCard && !configPortal_run && tft && pwm && upload != "LORA")
       tft->drawRGBBitmap(145, 2, sdcard_icon, 14, 19);
 
-   if (useSDCard && !configPortal_run)
+   if (useSDCard && upload != "LORA" && !configPortal_run)
       handleSDLoop();
 
    if (upload == "LIVE")
@@ -338,12 +374,22 @@ void loop()
          handleOSCLoop();
    }
 
+   if (radioReady && !configPortal_run && (LMIC.opmode & OP_TXRXPEND))
+   {
+      vTaskDelay(1);
+      return;
+   }
    updateDisplay();
 
-   if (webpage && !configPortal_run)
+   if (webpage && !configPortal_run &&
+       (!radioReady || !os_queryTimeCriticalJobs(ms2osticks(250))))
       server.handleClient(); // Handle incoming client requests
 
-   vTaskDelay(50);
+   // LMIC polls DIO pins. Never wait 50 ms through an RX window.
+   const bool activeRadio = radioReady && !configPortal_run &&
+       ((LMIC.opmode & (OP_JOINING | OP_TXDATA | OP_TXRXPEND)) ||
+        layoutState != LayoutState::Idle || os_queryTimeCriticalJobs(ms2osticks(100)));
+   vTaskDelay(activeRadio ? 1 : pdMS_TO_TICKS(50));
 }
 
 void openConfig()
@@ -453,7 +499,7 @@ void setUPWiFi()
    Serial.println("WiFi data initialized");
 }
 
-void wifi_sendData(void)
+int wifi_sendData(void)
 {
    size_t nItems = 0;
    size_t keyBytes = 0;
@@ -537,7 +583,7 @@ void wifi_sendData(void)
    if (output.length() <= 2)
    { // "{}" 
       LOGI("kein sendbarer Inhalt (empty JSON)");
-      return;
+      return 0;
    }
 
    LOGD("payload bytes=%u", (unsigned)output.length());
@@ -551,7 +597,7 @@ void wifi_sendData(void)
       if (WiFi.status() != WL_CONNECTED)
       {
          LOGW("WiFi reconnect failed, abort");
-         return;
+         return 0;
       }
    }
 
@@ -570,7 +616,7 @@ void wifi_sendData(void)
    if (!https.begin(client, serverName))
    {
       LOGE("HTTPS begin() failed");
-      return;
+      return 0;
    }
 
    https.addHeader("Content-Type", "application/json");
@@ -589,7 +635,7 @@ void wifi_sendData(void)
    {
       LOGE("HTTP POST error: %d", httpCode);
       https.end();
-      return;
+      return httpCode;
    }
 
    LOGI("HTTP %d", httpCode);
@@ -604,6 +650,7 @@ void wifi_sendData(void)
       }
    }
    https.end();
+   return httpCode;
 }
 
 void connectIfWifi()
@@ -673,50 +720,131 @@ void connectIfWifi()
    }
 }
 
+// A local measurement is independent of gateway availability. Reuse it if
+// this wake also joins, so a sensor or SD record is never duplicated.
+static void sampleLoRa(bool required)
+{
+   const uint64_t now = esp_clk_rtc_time();
+   const bool slot = logSchedule.due(now);
+   if (slot) logSchedule.advance(now, samplePeriodUs());
+
+   bool mounted = false;
+   if (slot && saveDataSDCard)
+   {
+      mounted = SD.begin(SPI_CON_CS, *spi) && SD.cardType() != CARD_NONE;
+      if (!mounted)
+      {
+         SD.end();
+         dashboard.sd("Card unavailable");
+         Serial.println("Card unavailable, continuing with LoRa");
+      }
+   }
+   if (!required && !mounted) return;
+
+   sampleForDashboard();
+   sampleReady = true;
+   if (!useBattery) displayRefresh = true;
+   if (mounted)
+   {
+      SD_sendData();
+      SD.end();
+   }
+}
+
+static uint64_t sleepUntilLogOrRadio(uint64_t waitUs)
+{
+   if (!saveDataSDCard) return waitUs;
+   // A log slot may have become due during the receive windows.
+   const uint64_t sleepUs = logSchedule.sleepFor(esp_clk_rtc_time(), waitUs);
+   return sleepUs ? sleepUs : 1000ULL;
+}
+
+#if defined(CFG_eu868)
+static RTC_DATA_ATTR LoraPower::JoinResume joinResume = {};
+#endif
+
+static void waitForRadio(uint64_t waitUs)
+{
+   if (useBattery)
+   {
+      joinRetryAt = esp_clk_rtc_time() + waitUs;
+      if (!userWakeup || gotoSleep)
+         enterDeepSleep(sleepUntilLogOrRadio(waitUs));
+   }
+   radioRetryAt = millis() + (waitUs + 999) / 1000;
+   radioReady = false;
+   dashboard.log("WAIT", "Radio retry in %lu s", (unsigned long)(waitUs / 1000000ULL));
+}
+
 void setupLoRaIfNeeded()
 {
-   if (upload != "LORA")
-      return;
-
-   // WiFiManagerNS::TZ::loadPrefs();
-
-   if (rtcEnabled == true)
-      setESP32timeFromRTC(timeZone.c_str());
-
-   digitalWrite(SW_3V3, HIGH);
-   delay(500);
-
    sendDataLoRa = true;
+   if ((!useBattery && !sampleReady) ||
+       (saveDataSDCard && logSchedule.due(esp_clk_rtc_time())))
+      sampleLoRa(!useBattery);
+
+   const uint64_t now = esp_clk_rtc_time();
+   if (useBattery && joinRetryAt > now)
+   {
+      waitForRadio(joinRetryAt - now);
+      return;
+   }
 
    convertTo_LSB_EUI(OTAA_DEVEUI, dev_eui);
    convertTo_LSB_EUI(OTAA_APPEUI, app_eui);
    convertTo_MSB_APPKEY(OTAA_APPKEY, app_key);
 
-   // LMIC init
-   os_init();
-
-   if (loraJoined && (!freshBoot)) // new join request every 24h because freshBoot gets reseted
+   // os_init() asserts on a failed radio_init(). Use its recoverable variant.
+   bool present = loRaModulePresent();
+   if (!present)
    {
-      loadLORA_State(); // load the LMIC settings
-      delay(200);
-
-      if ((RTC_LMIC.seqnoUp != 0) && CFG_LMIC_EU_like) // just for EU
-      {
-         Serial.println("load air time for channels");
-         delay(200);
+      delay(100);
+      present = loRaModulePresent();
+   }
+   if (!present || !os_init_ex(&lmic_pins))
+   {
+      dashboard.radioMissing = true;
+      dashboard.log("WARN", "Radio unavailable");
+      Serial.println("SX127x unavailable, retry in 60 minutes");
+      waitForRadio(60 * LoraPower::minuteUs);
+      return;
+   }
+   dashboard.radioMissing = dashboard.stalled = false;
+   radioReady = true;
+   joinRetryAt = 0;
+   LMIC_reset();
+   // Legacy onEvent deliberately skips RXSTART. Keep its dynamic hook tiny.
+   LMIC_registerEventCb([](void *, ev_t ev) {
+      if (ev == EV_RXSTART && (LMIC.txrxFlags & (TXRX_DNW1 | TXRX_DNW2)))
+         dashboard.rxWindow(LMIC.txrxFlags & TXRX_DNW2);
+   }, nullptr);
+   if (loraJoined && !freshBoot && RTC_LORAWAN_devaddr != 0)
+   {
+      loadLORA_State();
+#if defined(CFG_eu868)
+      if (RTC_LMIC.devaddr == RTC_LORAWAN_devaddr)
          loadLMICFromRTC();
-         delay(200);
-      }
+#endif
+      return;
    }
-   else
+
+   freshBoot = false;
+   loraJoined = false;
+   loraJoinFailed = false;
+   loraJoinAttempts = 0;
+   displayRefresh = true;
+   LMIC_setClockError(MAX_CLOCK_ERROR * 5 / 100);
+   joinStarted = millis();
+   if (!LMIC_startJoining())
    {
-      // Reset the MAC state. Session and pending data transfers will be discarded.
-      LMIC_reset();
-      LMIC_setClockError(MAX_CLOCK_ERROR * 5 / 100);
-      freshBoot = false;
-      loraJoined = false;
-      // LMIC_startJoining();
+      loraJoinFailed = true;
+      return;
    }
+#if defined(CFG_eu868)
+   // LMIC initializes channels synchronously. The RTC deadline has elapsed.
+   if (useBattery) loraJoinAttempts = joinResume.restore(LMIC);
+   else joinResume.attempts = 0;
+#endif
 }
 
 void setupSDCardIfNeeded()
@@ -729,6 +857,7 @@ void setupSDCardIfNeeded()
 
    if (!SD.begin(SPI_CON_CS, *spi))
    {
+      dashboard.sd("Card unavailable");
       Serial.println("Card Mount Failed");
       return;
    }
@@ -772,7 +901,18 @@ void setupWebpageIfNeeded()
       Serial.println("MDNS responder started");
    }
 
-   server.on("/", handleRoot);
+   server.on("/", HTTP_GET, handleRoot);
+   server.on("/api/status", HTTP_GET, []() {
+      const uint32_t now = millis();
+      const uint32_t period = samplePeriodUs() / 1000;
+      const uint32_t elapsed = now - previousMillis_upload;
+      uint32_t next = elapsed < period ? period - elapsed : 0;
+      if (upload == "LORA" && (saveDataSDCard || !loraJoined)) {
+         const uint64_t rtcNow = esp_clk_rtc_time();
+         next = logSchedule.due(rtcNow) ? 0 : (logSchedule.next - rtcNow) / 1000;
+      }
+      handleDashboard(next, radioReady, int32_t(radioRetryAt - now), resetReasonStr(esp_reset_reason()));
+   });
    server.on("/test.svg", drawGraph);
    server.on("/inline", []()
              { server.send(200, "text/plain", "this works as well"); });
@@ -932,7 +1072,7 @@ void updateTimeHandle()
             sendDataOSC = true;
       }
 
-      if (saveDataSDCard)
+      if (saveDataSDCard && upload != "LORA")
       {
          useSDCard = true;
       }
@@ -968,7 +1108,7 @@ void updateTimeHandle()
       {
          if (upload == "WIFI")
             gotoSleep = true;
-         if (upload == "LORA")
+         if (upload == "LORA" && userWakeup)
             gotoSleep = true;
          if (useSDCard)
             gotoSleep = true;
@@ -990,6 +1130,7 @@ void updateTimeHandle()
 
 void handleButtonPresses()
 {
+   if (!tft) return;
    // navigate with Down-Button
    if (downButton.pressed())
    {
@@ -1107,52 +1248,156 @@ static uint32_t loraLayoutHash = 0;
 
 void handleLoraLoop()
 {
-   os_runloop_once(); // Run the LoRaWAN OS run loop
+   // An offline logging wake must not bring the radio deadline forward.
+   // Defer blocking reads until both receive windows have closed.
+   if ((saveDataSDCard || (!useBattery && (!radioReady || !loraJoined))) &&
+       (!radioReady || !(LMIC.opmode & OP_TXRXPEND)) &&
+       logSchedule.due(esp_clk_rtc_time()))
+      sampleLoRa(!useBattery);
 
-   if (sendDataLoRa && layoutState == LayoutState::Idle) // If it's time to send lora data
+   if (!radioReady)
    {
-      sensorRead(); // Read sensor data
-
-      sendDataLoRa = false;
-      gotoSleep = false;
-
-      if (useSDCard)
+      if (useBattery && gotoSleep)
       {
-         if (SD.begin(SPI_CON_CS, *spi))
-         {
-            SD_sendData();
-            saveDataSDCard = false;
-         }
-         else
-            Serial.println("Card mount failed, continuing with LoRa");
+         const uint64_t now = esp_clk_rtc_time();
+         if (joinRetryAt > now)
+            enterDeepSleep(sleepUntilLogOrRadio(joinRetryAt - now));
       }
+      if (int32_t(millis() - radioRetryAt) >= 0)
+         setupLoRaIfNeeded();
+      return;
+   }
+
+#if defined(CFG_eu868)
+   const uint8_t before = loraJoinAttempts;
+   // At the last channel of DR0, let LMIC dispatch EV_JOIN_FAILED next.
+   const bool lastChannel = LMIC.datarate == EU868_DR_SF12 && !LMIC.channelShuffleMap;
+#endif
+   os_runloop_once();
+   // A missing DIO edge must not leave the radio and sensor rail powered.
+   // Drop the session instead of reusing an uncertain frame counter.
+   if (useBattery && loraJoined && (LMIC.opmode & OP_TXRXPEND) &&
+       millis() - txStarted > 45000UL)
+   {
+      Serial.println("LoRa TX/RX timeout, discarding session");
+      LMIC_shutdown();
+      loraJoined = false;
+      layoutState = LayoutState::Idle;
+      waitForRadio(60 * LoraPower::minuteUs);
+      return;
+   }
+#if defined(CFG_eu868)
+   // Only abandon a session outside LMIC callbacks, after all RX/MAC jobs.
+   if (loraJoined && linkHealth.rejoinDue() && LMIC_queryTxReady())
+   {
+      uint64_t wait = 1000000ULL;
+      const ostime_t now = os_getTime();
+      for (const auto &band : LMIC.bands) {
+         const int32_t ticks = int32_t(uint32_t(band.avail) - uint32_t(now));
+         if (ticks > 0) wait = max(wait, uint64_t(ticks) * US_PER_OSTICK);
+      }
+      ++linkHealth.rejoins;
+      dashboard.log("LINK", "Three missed checks, restarting OTAA");
+      LMIC_shutdown();
+      RTC_LMIC.devaddr = 0;
+      RTC_LORAWAN_devaddr = 0;
+      loraJoined = false;
+      layoutState = LayoutState::Idle;
+      displayRefresh = true;
+      waitForRadio(wait);
+      return;
+   }
+#endif
+   if (!loraJoined)
+   {
+#if defined(CFG_eu868)
+      // EV_JOIN_TXCOMPLETE precedes nextJoinState. Only after the scheduler
+      // returns are the next channel, rate and randomized TX deadline valid.
+      const ostime_t now = os_getTime();
+      const int32_t untilTx = int32_t(uint32_t(LMIC.txend) - uint32_t(now));
+      if (useBattery && before != loraJoinAttempts && !lastChannel &&
+          !loraJoinFailed && untilTx > 0)
+      {
+         joinResume.save(LMIC, loraJoinAttempts);
+         const uint64_t delayUs = uint64_t(untilTx) * US_PER_OSTICK;
+         Serial.printf("Next OTAA: SF%u channel %u in %llu s\n",
+                       12 - LMIC.datarate, LMIC.txChnl, delayUs / 1000000ULL);
+         LMIC_shutdown();
+         waitForRadio(delayUs);
+         return;
+      }
+      // Idle duty-cycle waits can be long. Time only an active TX/RX.
+      const bool stalled = (LMIC.opmode & OP_TXRXPEND) && millis() - txStarted >= 45000UL;
+#else
+      const bool stalled = millis() - joinStarted >= 12UL * 60000UL;
+#endif
+      if (scheduledJoin(useBattery) && (loraJoinFailed || stalled))
+      {
+         LMIC_shutdown();
+         uint64_t wait = LoraPower::backoffMinutes(joinFailures) * LoraPower::minuteUs;
+#if defined(CFG_eu868)
+         // A fresh LMIC_reset() loses band deadlines. Respect them across sleep,
+         // even when an early SD or button wake occurs.
+         for (const auto &band : LMIC.bands)
+         {
+            const int32_t ticks = int32_t(uint32_t(band.avail) - uint32_t(now));
+            if (ticks > 0)
+               wait = max(wait, uint64_t(ticks) * US_PER_OSTICK);
+         }
+#endif
+         dashboard.stalled = stalled;
+         if (stalled) Serial.println("Join stalled, restarting after pause");
+         displayRefresh = true;
+         if (joinFailures < 4) ++joinFailures;
+         Serial.printf("No JoinAccept, retry in %llu seconds\n", wait / 1000000ULL);
+         waitForRadio(wait);
+      }
+      return;
+   }
+
+   if (sendDataLoRa && layoutState == LayoutState::Idle && LMIC_queryTxReady())
+   {
+      if (!sampleReady) sampleLoRa(true);
+      sampleReady = false;
+      sendDataLoRa = false;
+      if (!userWakeup) gotoSleep = false;
 
       if (lora_sendData())
       {
          loraLayoutLength = loraLayoutIfDue(loraLayoutBytes, sizeof(loraLayoutBytes), loraLayoutHash);
-         if (loraLayoutLength) layoutState = LayoutState::AfterReadings;
+         if (loraLayoutLength && (!useBattery || layoutRetry.due(loraLayoutHash, esp_clk_rtc_time())))
+            layoutState = LayoutState::AfterReadings;
       }
       else if (!userWakeup)
-      {
-         // With no queued frame LMIC may never start joining or emit TXCOMPLETE.
-         if (useBattery && !loraJoined && !(LMIC.opmode & (OP_JOINING | OP_TXRXPEND | OP_TXDATA)))
-            enterDeepSleep((uint64_t)upload_interval * uS_TO_MIN_FACTOR);
          gotoSleep = true;
-      }
    }
 
    // One optional uplink per cycle. Never cancel readings or active RX/TX.
    constexpr uint32_t layoutWaitMs = 15000;
-   if ((layoutState == LayoutState::Ready || layoutState == LayoutState::Queued) &&
-       millis() - layoutReadyAt >= layoutWaitMs)
+   // LMIC can already know that the channel will be busy past our deadline.
+   const bool tooLate = useBattery && layoutState == LayoutState::Queued &&
+       int32_t(uint32_t(LMIC.txend) - uint32_t(os_getTime())) > ms2osticks(layoutWaitMs);
+   if (tooLate || ((layoutState == LayoutState::Ready || layoutState == LayoutState::Queued) &&
+                   millis() - layoutReadyAt >= layoutWaitMs))
    {
-      if (layoutState == LayoutState::Queued) LMIC_clrTxData();
-      Serial.println("Layout deferred to next cycle");
+      if (useBattery && layoutState == LayoutState::Ready)
+         layoutRetry.defer(loraLayoutHash, esp_clk_rtc_time());
+      if (layoutState == LayoutState::Queued)
+      {
+         LMIC_clrTxData();
+         // The cancelled job cached a txend relative to this boot. Force
+         // channel selection using the restored band deadlines on next TX.
+         LMIC.opmode |= OP_NEXTCHNL;
+      }
+      Serial.println("Layout deferred to a later cycle");
       layoutState = LayoutState::Idle;
       if (!userWakeup) gotoSleep = true;
    }
    else if (layoutState == LayoutState::Ready && loraJoined && LMIC_queryTxReady())
    {
+      // Arm the retry delay before submitting, covering synchronous errors,
+      // cancellation and TXRX_LENERR. A completed layout clears it.
+      if (useBattery) layoutRetry.defer(loraLayoutHash, esp_clk_rtc_time());
       if (!lora_sendLayout(loraLayoutBytes, loraLayoutLength))
       {
          layoutState = LayoutState::Idle;
@@ -1161,106 +1406,25 @@ void handleLoraLoop()
    }
    else if (layoutState == LayoutState::Done)
    {
+      layoutRetry = {};
       markLayoutSent(loraLayoutHash);
       layoutState = LayoutState::Idle;
    }
 
-   if (loraJoinFailed && useDisplay)
+   // Never snapshot the LMIC scheduler while a transaction is queued.
+   if ((useBattery || !useDisplay) && gotoSleep && !sendDataLoRa &&
+       layoutState == LayoutState::Idle && LMIC_queryTxReady() &&
+       !os_queryTimeCriticalJobs(ms2osticks(100)))
    {
-      analogWrite(TFT_BL, backlight_pwm); // turn TFT Backlight on
-      tft->fillScreen(background_color);
-
-      tft->setTextColor(0x9E6F);
-      tft->setFont(&FreeSans9pt7b);
-      tft->setTextSize(1);
-      tft->setCursor(5, 50);
-      tft->print("NO LORA GW near");
-   }
-
-   if (loraJoinFailed && useBattery)
-   {
-      // No JoinAccept after LORA_JOIN_MAX_ATTEMPTS: don't stay awake re-joining
-      // (drains the battery). Sleep and start a fresh join after wake-up
-      // (loraJoined is still false, so setupLoRaIfNeeded() does LMIC_reset()).
-      Serial.printf("NO Gateway found (%u join attempts) -> deep sleep for %u min, then retry\n",
-                    loraJoinAttempts, (unsigned)LORA_JOIN_FAIL_SLEEP_MIN);
-      enterDeepSleep((uint64_t)LORA_JOIN_FAIL_SLEEP_MIN * uS_TO_MIN_FACTOR);
-   }
-
-   const bool timeCriticalJobs = os_queryTimeCriticalJobs(ms2osticksRound((TX_INTERVAL * 1000)));
-
-   if (!timeCriticalJobs && !(LMIC.opmode & OP_TXRXPEND) && loraJoined) // if no transmission is active
-   {
-      if ((useBattery || !useDisplay) && gotoSleep)
-      {
-         Serial.print(F("Can go sleep "));
-
-         saveLORA_State();
-         saveLMICToRTC(TX_INTERVAL);
-         delay(200);
-
-         esp_sleep_enable_ext1_wakeup(BUTTON_PIN_BITMASK, ESP_EXT1_WAKEUP_ALL_LOW);
-         uint64_t time_interval = (uint64_t)upload_interval * uS_TO_MIN_FACTOR; // 64 bit: 60 min = 3.6e9 us overflows int
-         esp_sleep_enable_timer_wakeup(time_interval);
-
-         // Stop all events
-         blinker.detach();
-
-         // Stop I2C
-         Wire.end();
-
-         if (tft) // tft is nullptr when the display is not in use
-         {
-            tft->fillScreen(ST7735_BLACK);
-            tft->enableSleep(true);
-         }
-         analogWrite(TFT_BL, 0); // turn TFT Backlight off
-         delay(100);
-
-         // Stop SPI
-         spi_bus_free(SPI2_HOST);
-
-         // Reset Pins
-         gpio_reset_pin((gpio_num_t)SW_3V3);
-         gpio_reset_pin((gpio_num_t)SW_5V);
-         gpio_reset_pin((gpio_num_t)TFT_BL);
-
-         pinMode(SW_3V3, OUTPUT);
-         digitalWrite(SW_3V3, LOW);
-         pinMode(SW_5V, OUTPUT);
-         digitalWrite(SW_5V, LOW);
-         pinMode(TFT_BL, OUTPUT);
-         digitalWrite(TFT_BL, LOW);
-
-         gpio_hold_en((gpio_num_t)SW_3V3);
-         gpio_hold_en((gpio_num_t)SW_5V);
-         gpio_hold_en((gpio_num_t)TFT_BL);
-
-         gpio_deep_sleep_hold_en();
-
-         Serial.print("Setup ESP32 to sleep for ");
-         Serial.print(upload_interval);
-         Serial.println(" minutes");
-         Serial.print("wakeup in: ");
-         Serial.print(time_interval);
-         Serial.println(" MicroSeconds");
-
-         Serial.end();
-         Serial.flush();
-
-         delay(100);
-
-         esp_deep_sleep_start(); // Enter deep sleep mode
-      }
+      saveLORA_State();
+      saveLMICToRTC();
+      enterDeepSleep(sleepUntilLogOrRadio(samplePeriodUs()));
    }
 }
 
-// Deep sleep for the battery-protection paths (LoRa join failed, brownout).
-// Same power-down as the regular sleep paths: switched 3V3/5V rails (sensors,
-// LoRa module) and TFT backlight are held low, the button wake-up stays armed.
-// No LoRa session is saved here — there is none, the next wake-up joins fresh.
 void enterDeepSleep(uint64_t sleep_us)
 {
+   if (drd->waitingForDRD()) drd->stop();
    esp_sleep_enable_ext1_wakeup(BUTTON_PIN_BITMASK, ESP_EXT1_WAKEUP_ALL_LOW);
    esp_sleep_enable_timer_wakeup(sleep_us);
 
@@ -1328,9 +1492,9 @@ void handleWiFiLoop()
 {
    if (sendDataWifi)
    {
-      sensorRead(); // Read sensor data
+      sampleForDashboard(); // Read sensor data
       delay(1000);
-      wifi_sendData(); // Send data via WiFi
+      dashboard.post(wifi_sendData());
 
       sendDataWifi = false;
 
@@ -1415,11 +1579,12 @@ void handleSDLoop()
 
    if (!SD.begin(SPI_CON_CS, *spi))
    {
+      dashboard.sd("Card unavailable");
       Serial.println("Card Mount Failed");
       return;
    }
 
-   sensorRead(); 
+   sampleForDashboard();
    delay(1000);
    SD_sendData(); // Send data to SD Card
 
@@ -1502,7 +1667,7 @@ void handleMQTTLoop()
 
    if (sendDataMQTT)
    {
-      sensorRead();
+      sampleForDashboard();
       publishLiveTopics();
       sendDataMQTT = false;
    }
@@ -1514,7 +1679,7 @@ void handleOSCLoop()
 
    if (sendDataOSC)
    {
-      sensorRead();
+      sampleForDashboard();
       publishLiveOsc();
       sendDataOSC = false;
    }

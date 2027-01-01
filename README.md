@@ -164,7 +164,11 @@ SPI SD-card module that runs at **3.3 V** (this one works well:
 
 Pre-compiled firmware for **over-the-air (OTA) updates** — uploaded via *Board Setup*
 on the Config Portal — lives in the [`Firmware/`](Firmware) folder
-(current version **v2.00**).
+([release v2.0](https://github.com/TeleAgriCulture/main/releases/tag/v2.0), firmware **2.00**).
+
+Boards running an earlier 2.00 build may need a manual update because the
+reported version is unchanged. See [the local dashboard](Docu/Local-dashboard.md),
+[LoRa battery operation](Docu/LoRa-battery.md) and [local tests](tests/README.md).
 
 > **If you use LoRa, pick the firmware that matches your region / LoRa module.**
 > Each region has its own binary (`firmware_<region>_v<version>.bin`), because the
@@ -413,9 +417,9 @@ same keys as before.
 - Wi-Fi: a `_layout` field in an upload, also sent when the site replies `X-Layout: wanted`.
 - LoRa: its own uplink on fport 2, and once a day: `0x4D`, the firmware version as two
   bytes (`2, 0`), then the pairs. After the readings complete, the board makes
-  at most one layout submission per cycle. If transmission has not started within
-  15 seconds, it defers the layout to the next cycle. Active transmissions finish
-  normally.
+  at most one layout submission per cycle. It allows up to 15 seconds for the
+  transmission to start. Battery-powered boards back off after a failed layout
+  attempt. See [LoRa battery operation](Docu/LoRa-battery.md).
 
 **Firmware version.** Every Wi-Fi upload carries `X-Firmware: <version> <region>`, for
 example `2.00 EU`. `TAC_REGION` is set per env in `platformio.ini`.

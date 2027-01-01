@@ -1,43 +1,145 @@
-
-#include <Arduino.h>
 #include <web_functions.h>
+#include <dashboard_state.h>
+#include <lora_functions.h>
+#include <link_health.h>
+#include <esp_private/esp_clk.h>
+#include <ArduinoJson.h>
+
+DashboardState dashboard;
+extern const char dashboardHtml[] asm("_binary_data_dashboard_html_start");
 
 void handleRoot()
 {
-   String temp;
-   int sec = millis() / 1000;
-   int min = sec / 60;
-   int hr = min / 60;
+   server.sendHeader("Cache-Control", "no-cache");
+   server.send_P(200, "text/html; charset=utf-8", dashboardHtml);
+}
 
-   temp = "<!DOCTYPE html><html>\
-           <head>\
-             <meta http-equiv='refresh' content='15'/>\
-             <title>ESP32 Demo</title>\
-             <meta name='viewport' content='width=device-width, initial-scale=1'>\
-             <style>\
-               html { font-family: Helvetica; min-height: 100%; text-align: center; background: linear-gradient(to bottom, #00CC99, #009999); color: #fff;}\
-               table { margin: 10px auto; width: 100%; max-width: 600px; border-spacing: 10px; border-collapse: collapse; box-shadow: 0 0 8px rgba(0, 0, 0, 0.3); background-color: rgba(255, 255, 255, 0.4); }\
-               th, td { padding: 8px; text-align: left; }\
-               tr:not(:last-child) td { border-bottom: 1px solid #d9d9d9; }\
-               th { background-color: #206040; color: #fff; }\
-               tr:nth-child(even) { background-color: #00b386; }\
-               tr:nth-child(odd) { background-color: #00cc99; }\
-             </style>\
-           </head>\
-           <body>\
-             <h1>TeleAgriCulture Board 2.1</h1>\
-             <p>Uptime: " +
-          String(hr) + ":" + String(min % 60) + ":" + String(sec % 60) + "</p>";
-   temp += version;
-   temp += "<br>BoardID: ";
-   temp += boardID;
-   temp += "<br>Upload: ";
-   temp += upload;
-   temp += measurementsTable();
-   temp += connectorTable();
-   temp += "</body></html>";
+// Read the cached state only. The WebServer and LMIC scheduler share the loop.
+void handleDashboard(uint32_t nextMs, bool ready, int32_t retryMs, const char *reset)
+{
+   const auto &d = dashboard;
+   const uint32_t now = millis();
+   DynamicJsonDocument doc(16384);
+   doc["id"] = boardID;
+   doc["version"] = TAC_VERSION;
+   doc["region"] = lora_fqz;
+   doc["uptime"] = now;
+   doc["mode"] = upload;
+   doc["battery"] = useBattery;
+   doc["interval"] = upload_interval;
+   doc["next"] = nextMs;
+   doc["samples"] = d.samples;
+   if (d.samples) doc["age"] = now - d.sampledAt;
+   doc["heap"] = ESP.getFreeHeap();
+   doc["minHeap"] = ESP.getMinFreeHeap();
+   doc["reset"] = reset;
+   doc["rtc"] = rtcEnabled;
+   auto sd = doc.createNestedObject("sd");
+   sd["status"] = saveDataSDCard ? d.card : "Disabled";
+   sd["writes"] = d.writes;
+   sd["errors"] = d.writeErrors;
+   if (d.cardBytes) sd["gb"] = d.cardBytes / 1e9;
+   if (d.totalBytes && d.usedBytes && d.totalBytes >= d.usedBytes && !strcmp(d.card, "Recording")) {
+      sd["free"] = (d.totalBytes - d.usedBytes) / 1e9;
+      sd["usedPercent"] = 100.0 * d.usedBytes / d.totalBytes;
+   }
+   if (d.writes) sd["age"] = now - d.writtenAt;
+   if (upload == "LORA")
+   {
+      auto r = doc.createNestedObject("radio");
+      r["status"] = d.radioMissing ? "Radio unavailable" : d.stalled ? "Timeout" :
+         loraJoined ? "Joined" : loraJoinFailed ? "Join failed" : ready ? "Joining" : "Waiting";
+      r["attempts"] = loraJoinAttempts;
+      r["round"] = joinFailures;
+#if defined(CFG_eu868)
+      const uint64_t rtc = esp_clk_rtc_time();
+      r["rejoins"] = linkHealth.rejoins;
+      r["misses"] = linkHealth.misses;
+      r["adr"] = bool(LMIC.adrEnabled);
+      if (loraJoined) {
+         r["sessionAge"] = (rtc - linkHealth.joinedAt) / 1000000ULL;
+         r["contactAge"] = (rtc - linkHealth.contactAt) / 1000000ULL;
+         if (linkHealth.ackAt) r["ackAge"] = (rtc - linkHealth.ackAt) / 1000000ULL;
+      }
+#endif
+      if (!ready) r["retry"] = retryMs > 0 ? retryMs : 0;
+      else if (!loraJoined && (LMIC.opmode & OP_JOINING)) {
+         int32_t ticks = int32_t(uint32_t(LMIC.txend) - uint32_t(os_getTime()));
+         if (ticks > 0) r["retry"] = uint64_t(ticks) * US_PER_OSTICK / 1000;
+      }
+      if (d.freq) {
+         r["frequency"] = d.freq;
+         r["dr"] = d.dr;
+#if defined(CFG_eu868)
+         if (d.dr <= 5) r["sf"] = 12 - d.dr;
+#endif
+         r["power"] = d.power;
+      }
+      r["sent"] = d.sent;
+      r["layout"] = d.layout;
+      if (d.sent) {
+         r["ack"] = d.ack;
+         r["frame"] = d.frame;
+         r["age"] = now - d.sentAt;
+      }
+      r["downlinks"] = d.downlinks;
+      if (d.downlinks) {
+         r["rssi"] = d.rssi;
+         r["snr"] = d.snr;
+      }
+   }
+   if (upload == "WIFI")
+   {
+      auto w = doc.createNestedObject("wifi");
+      w["connected"] = WiFi.status() == WL_CONNECTED;
+      if (WiFi.status() == WL_CONNECTED) {
+         w["ssid"] = WiFi.SSID();
+         w["ip"] = WiFi.localIP().toString();
+         w["rssi"] = WiFi.RSSI();
+      }
+      w["ok"] = d.successes;
+      w["failed"] = d.failures;
+      if (d.successes + d.failures) w["code"] = d.http;
+      if (d.successes) w["age"] = now - d.postedAt;
+   }
+   auto values = doc.createNestedArray("values");
+   for (const Sensor &sensor : sensorVector)
+      for (int i = 0; i < sensor.returnCount && i < MEASURMENT_NUM; ++i) {
+         const auto &m = sensor.measurements[i];
+         if (!m.data_name.length()) continue;
+         auto row = values.createNestedArray();
+         row.add(m.data_name);
+         row.add(m.unit);
+         if (isfinite(m.value)) row.add(m.value);
+         else row.add(nullptr);
+      }
 
-   server.send(200, "text/html", temp.c_str());
+   auto ports = doc.createNestedObject("ports");
+   auto port = [&](String label, int index) {
+      ports[label] = index >= 0 && index < SENSORS_NUM ? allSensors[index].sensor_name : String("—");
+   };
+   for (int i = 0; i < I2C_NUM; ++i) port("I2C " + String(i+1), I2C_con_table[i].sensorIndex);
+   for (int i = 0; i < ADC_NUM; ++i) port("ADC " + String(i+1), ADC_con_table[i]);
+   for (int i = 0; i < ONEWIRE_NUM; ++i) port("1-Wire " + String(i+1), OneWire_con_table[i]);
+   for (int i = 0; i < EXTRA_NUM; ++i) port("Extra " + String(i+1), EXTRA_con_table[i]);
+   port("I2C 5V", I2C_5V_con_table[0].sensorIndex);
+   auto events = doc.createNestedArray("events");
+   for (unsigned i = 0; i < d.count && i < d.capacity; ++i) {
+      const auto &e = d.events[(d.count - i - 1) % d.capacity];
+      auto row = events.createNestedArray();
+      row.add(e.at);
+      row.add(e.type);
+      row.add(e.message);
+   }
+   doc["count"] = d.count;
+   server.sendHeader("Cache-Control", "no-store");
+   String body;
+   if (doc.overflowed() || !body.reserve(measureJson(doc) + 1)) {
+      server.send(503, "application/json", "{}");
+      return;
+   }
+   serializeJson(doc, body);
+   server.send(200, "application/json", body);
 }
 
 void handleNotFound()
@@ -77,104 +179,4 @@ void drawGraph()
    out += "</g>\n</svg>\n";
 
    server.send(200, "image/svg+xml", out);
-}
-
-String measurementsTable()
-{
-   String table = "<h2>Measurements</h2><table>";
-   table += "<tr><th>Data Name</th><th>Value</th><th>Unit</th></tr>";
-
-   for (int i = 0; i < show_measurements.size(); i++)
-   {
-      table += "<tr>";
-      table += "<td>" + show_measurements[i].data_name + "</td>";
-      table += "<td>";
-
-      if (!isnan(show_measurements[i].value))
-      {
-         table += String(show_measurements[i].value);
-      }
-      else
-      {
-         table += "NAN";
-      }
-
-      table += "</td>";
-      table += "<td>";
-
-      if (!(show_measurements[i].unit == "°C"))
-      {
-         table += show_measurements[i].unit;
-      }
-      else
-      {
-         table += "&deg;C";
-      }
-
-      table += "</td>";
-      table += "</tr>";
-   }
-
-   table += "</table>";
-
-   return table;
-}
-
-String connectorTable()
-{
-   String table = "<h2>Connectors</h2><table>";
-
-   // I2C Connectors
-   for (int i = 0; i < I2C_NUM; i++)
-   {
-      table += "<tr><td style='text-align: center;'>I2C_" + String(i + 1) + "</td>";
-
-      if (I2C_con_table[i].sensorIndex != NO)
-      {
-         table += "<td>" + allSensors[I2C_con_table[i].sensorIndex].sensor_name + "</td>";
-      }
-      else
-      {
-         table += "<td>NO</td>";
-      }
-
-      table += "</tr>";
-   }
-
-   // ADC Connectors
-   for (int i = 0; i < ADC_NUM; i++)
-   {
-      table += "<tr><td style='text-align: center;'>ADC_" + String(i + 1) + "</td>";
-
-      if (ADC_con_table[i] != NO)
-      {
-         table += "<td>" + allSensors[ADC_con_table[i]].sensor_name + "</td>";
-      }
-      else
-      {
-         table += "<td>NO</td>";
-      }
-
-      table += "</tr>";
-   }
-
-   // 1-Wire Connectors
-   for (int i = 0; i < ONEWIRE_NUM; i++)
-   {
-      table += "<tr><td style='text-align: center;'>1-Wire_" + String(i + 1) + "</td>";
-
-      if (OneWire_con_table[i] != NO)
-      {
-         table += "<td>" + allSensors[OneWire_con_table[i]].sensor_name + "</td>";
-      }
-      else
-      {
-         table += "<td>NO</td>";
-      }
-
-      table += "</tr>";
-   }
-
-   table += "</table>";
-   return table;
 }

@@ -12,6 +12,9 @@ Every build that goes to boards gets a new version number, even a small fix.
 (`1.98`, `1.99`, `2.00`), major 0–255. The LoRa layout sends it as two bytes
 and the site compares the parts as numbers.
 
+Release v2.0 retains firmware version 2.00 and filenames ending in `_v2_00.bin`.
+The earlier tag v2.00 points to an older build. Keep both tags immutable.
+
 ## Steps
 
 1. Set `TAC_VERSION` in `platformio.ini`, and the version mentions in
@@ -25,7 +28,7 @@ and the site compares the parts as numbers.
 4. Create the GitHub release from the tag, with the binaries and checksums:
 
    ```bash
-   gh release create v2.00 Firmware/*_v2_00.bin Firmware/SHA256SUMS_v2_00.txt \
+   gh release create v2.0 Firmware/*_v2_00.bin Firmware/SHA256SUMS_v2_00.txt \
      --title "Firmware 2.00" --notes-file notes.md --draft
    ```
 

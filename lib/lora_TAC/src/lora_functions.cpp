@@ -1,5 +1,9 @@
+#include <dashboard_state.h>
 #include <Arduino.h>
 #include <lora_functions.h>
+#include "lora_power.h"
+#include "link_health.h"
+#include <esp_private/esp_clk.h>
 
 #include <SPI.h>
 #include <driver/rtc_io.h>
@@ -7,10 +11,40 @@
 #include <hal/hal.h>
 #include <LoraMessage.h>
 
-const unsigned TX_INTERVAL = 30U;
+#if defined(CFG_eu868)
+RTC_DATA_ATTR LinkHealth linkHealth = {};
+static bool probeInFlight = false;
+static uint32_t downBeforeTx = 0;
+
+static void finishLinkCheck()
+{
+   const bool probe = probeInFlight;
+   probeInFlight = false;
+   if (LMIC.txrxFlags & TXRX_LENERR) return;
+
+   // LMIC can clear the window flags if a valid downlink lacks the requested ACK.
+   const bool down = (LMIC.txrxFlags & (TXRX_DNW1 | TXRX_DNW2)) ||
+                     LMIC.seqnoDn != downBeforeTx;
+   const bool ack = LMIC.txrxFlags & TXRX_ACK;
+   linkHealth.complete(esp_clk_rtc_time(), probe, down, ack);
+   if (down || ack)
+      dashboard.log("LINK", ack ? "ACK received" : "Network contact");
+   else if (probe)
+      dashboard.log("WARN", "Network check missed %u/3", linkHealth.misses);
+
+   // LMIC checks this counter just after EV_TXCOMPLETE. Retain its rate
+   // fallback but let the daily policy decide when to discard the session.
+   if (LMIC.adrAckReq > LINK_CHECK_UNJOIN) LMIC.adrAckReq = LINK_CHECK_UNJOIN;
+}
+#endif
+
+RTC_DATA_ATTR uint8_t joinFailures = 0;
+RTC_DATA_ATTR uint64_t joinRetryAt = 0;
+static RTC_DATA_ATTR uint64_t savedRtcUs = 0;
+static RTC_DATA_ATTR ostime_t savedTicks = 0;
+uint32_t joinStarted = 0, txStarted = 0;
 bool loraJoinFailed = false;
-uint8_t loraJoinAttempts = 0; // join requests without JoinAccept since boot
-bool loraDataTransmitted = false;
+uint8_t loraJoinAttempts = 0; // join requests without JoinAccept in this round
 
 // Probe the LoRa SPI bus for an SX127x radio before LMIC is initialized.
 // The LoRa module sits on the default ESP32-S3 FSPI pins (the same bus LMIC
@@ -113,39 +147,11 @@ bool lora_sendData(void)
       for (int j = 0; j < sensor.returnCount && j < MEASURMENT_NUM; j++)
       {
          const Measurement &measurement = sensor.measurements[j];
-         const LoraEncoding encoding = loraEncodingFor(measurement.valueOrder);
-
-         if (isnan(measurement.value) || encoding == LORA_NONE)
+         if (!appendMeasurement(message, measurement))
             continue;
 
-         const uint8_t type = static_cast<uint8_t>(measurement.valueOrder);
-         const bool withIndex = measurement.repeated;
-
-         message.addUint8(withIndex ? (type | LORA_INDEX_FLAG) : type);
-         if (withIndex)
-            message.addUint8(measurement.index);
-
-         const double value = measurement.value;
-         switch (encoding)
-         {
-         case LORA_TEMPERATURE:
-            message.addTemperature(static_cast<float>(round(value * 100) / 100.0));
-            break;
-         case LORA_HUMIDITY:
-            message.addHumidity(static_cast<float>(round(value * 100) / 100.0));
-            break;
-         case LORA_UINT16:
-            message.addUint16(static_cast<uint16_t>(round(value)));
-            break;
-         case LORA_RAWFLOAT:
-            message.addRawFloat(static_cast<float>(round(value * 100) / 100.0));
-            break;
-         default:
-            break;
-         }
-
          Serial.printf("%s: #%u%s Value: %.2f\n", measurement.data_name.c_str(),
-                       (unsigned)type, withIndex ? " (indexed)" : "", value);
+                       (unsigned)measurement.valueOrder, measurement.repeated ? " (indexed)" : "", measurement.value);
       }
    }
 
@@ -155,60 +161,6 @@ bool lora_sendData(void)
       return do_send(message);
    }
    return false;
-}
-
-LoraEncoding loraEncodingFor(ValueOrder valueOrder)
-{
-   switch (valueOrder)
-   {
-   case VOLT:
-   case TEMP:
-   case DISTANCE:
-   case MGL:
-   case MSCM:
-   case PH:
-   case DBA:
-   case UV_I:
-   case ANGLE:
-   case FLAME_V:
-      return LORA_TEMPERATURE;
-   case HUMIDITY:
-      return LORA_HUMIDITY;
-   case TDSv:
-   case MOIS:
-   case LUX:
-   case AMBIENT:
-   case H2v:
-   case COv:
-   case CO2v:
-   case NO2v:
-   case NH3v:
-   case C4H10v:
-   case C3H8v:
-   case CH4v:
-   case C2H5OHv:
-   case ALTITUDE:
-   case RGB:
-   case RED_v:
-   case GREEN_v:
-   case BLUE_v:
-   case CLEAR_v:
-   case DIRECTION:
-   case BPM:
-      return LORA_UINT16;
-   case PRESSURE:
-   case MV:
-   case DEPTH:
-   case KOHM:
-   case SPEED:
-   case ACC_X:
-   case ACC_Y:
-   case ACC_Z:
-      return LORA_RAWFLOAT;
-   default:
-      // unknown to the decoder: a type byte without a value breaks the rest
-      return LORA_NONE;
-   }
 }
 
 LayoutState layoutState = LayoutState::Idle;
@@ -301,9 +253,14 @@ void onEvent(ev_t ev)
       Serial.println(F("EV_BEACON_TRACKED"));
       break;
    case EV_JOINING:
+      dashboard.log("INFO", "OTAA join started");
+      // Also handle a fresh join initiated by LMIC itself (session loss).
+      loraJoined = false;
+      joinStarted = millis();
       Serial.println(F("EV_JOINING"));
       break;
    case EV_JOINED:
+      dashboard.log("INFO", "OTAA joined");
    {
       Serial.println(F("EV_JOINED"));
 
@@ -330,10 +287,19 @@ void onEvent(ev_t ev)
       Serial.println("\n");
 
       loraJoined = true;
+      joinFailures = 0;
+      joinRetryAt = 0;
       loraJoinFailed = false;
       loraJoinAttempts = 0;
       displayRefresh = true;
 
+#if defined(CFG_eu868)
+      probeInFlight = false;
+      linkHealth.joined(esp_clk_rtc_time());
+      LMIC_setAdrMode(1);
+      LMIC_setLinkCheckMode(1);
+      saveLORA_State();
+#else
       saveLORA_State();
 
       // Disable link check validation (automatically enabled
@@ -348,6 +314,7 @@ void onEvent(ev_t ev)
       {
          Serial.println("\nuse ADR for LORA (for mobile Nodes)");
       }
+#endif
    }
    break;
    /*
@@ -359,19 +326,20 @@ void onEvent(ev_t ev)
        ||     break;
        */
    case EV_JOIN_FAILED:
+      dashboard.log("WARN", "Join round failed");
       Serial.println(F("EV_JOIN_FAILED"));
       loraJoinFailed = true;
-      // upload="WIFI"; // Fallback WIFI
-      // save_Config();
-      // Battery mode: the main loop (handleLoraLoop) puts the board into deep
-      // sleep instead. Mains powered: restart and keep trying as before.
-      if (!useBattery)
+      // Scheduled retries are handled in the main loop, without a reboot.
+      if (!scheduledJoin(useBattery))
          ESP.restart();
       break;
    case EV_REJOIN_FAILED:
       Serial.println(F("EV_REJOIN_FAILED"));
       break;
    case EV_TXCOMPLETE:
+#if defined(CFG_eu868)
+      finishLinkCheck();
+#endif
       Serial.println(F("EV_TXCOMPLETE (includes waiting for RX windows)"));
       if (LMIC.txrxFlags & TXRX_ACK)
       {
@@ -382,6 +350,23 @@ void onEvent(ev_t ev)
          Serial.print(F("Received "));
          Serial.print(LMIC.dataLen);
          Serial.println(F(" bytes of payload"));
+      }
+      if (LMIC.txrxFlags & TXRX_LENERR) {
+         dashboard.log("WARN", "Frame length error");
+      } else {
+         ++dashboard.sent;
+         dashboard.sentAt = millis();
+         dashboard.ack = LMIC.txrxFlags & TXRX_ACK;
+         dashboard.frame = LMIC.seqnoUp ? LMIC.seqnoUp - 1 : 0;
+         if (layoutState == LayoutState::Sending) dashboard.layout = true;
+         dashboard.log("TX", "%s %s", layoutState == LayoutState::Sending ? "Layout" : "Readings",
+                       dashboard.ack ? "acknowledged" : "sent, unconfirmed");
+         if (LMIC.txrxFlags & (TXRX_DNW1 | TXRX_DNW2)) {
+            ++dashboard.downlinks;
+            dashboard.rssi = LMIC.rssi - RSSI_OFF;
+            dashboard.snr = LMIC.snr / 4.0f;
+            dashboard.log("RX", "Downlink %d dBm", dashboard.rssi);
+         }
       }
       // LMIC also emits EV_TXCOMPLETE when frame construction failed.
       if (LMIC.txrxFlags & TXRX_LENERR)
@@ -427,11 +412,42 @@ void onEvent(ev_t ev)
        ||    break;
        */
    case EV_TXSTART:
+#if defined(TAC_TEST_EU_JOIN_16DBM) && !defined(CFG_eu868)
+#error "TAC_TEST_EU_JOIN_16DBM requires the EU868 region"
+#endif
+#if defined(CFG_eu868)
+      // LMIC calls EV_TXSTART after channel selection, before SX1276 configPower().
+      downBeforeTx = LMIC.seqnoDn;
+      probeInFlight = loraJoined && LMIC.txCnt && LMIC.pendTxPort == 1;
+      if (probeInFlight) {
+         // MCCI LMIC 4.x builds the confirmed frame before EV_TXSTART.
+         // Mark this as the final attempt without changing the on-air frame.
+         LMIC.txCnt = TXCONF_ATTEMPTS;
+         dashboard.log("LINK", "Daily ACK requested");
+      }
+#endif
+#if defined(TAC_TEST_EU_JOIN_16DBM)
+      // Limit this bench test to OTAA. Leave band deadlines and ADR intact.
+      if ((LMIC.opmode & OP_JOINING) && LMIC.adrTxPow >= 16 &&
+          (LMIC.freq == 868100000UL || LMIC.freq == 868300000UL || LMIC.freq == 868500000UL))
+         LMIC.radio_txpow = 16;
+#endif
+      txStarted = millis();
+      dashboard.freq = LMIC.freq;
+      dashboard.dr = LMIC.dndr;
+      dashboard.power = LMIC.radio_txpow;
+      dashboard.log("TX", "%s %lu Hz DR%u %d dBm", loraJoined ? "Data" : "Join",
+                    (unsigned long)LMIC.freq, LMIC.dndr, LMIC.radio_txpow);
       if (layoutState == LayoutState::Queued)
          layoutState = LayoutState::Sending;
-      Serial.println(F("EV_TXSTART"));
+      Serial.printf("EV_TXSTART: %lu Hz DR%u %d dBm\n",
+                    (unsigned long)LMIC.freq, LMIC.datarate, LMIC.radio_txpow);
       break;
    case EV_TXCANCELED:
+#if defined(CFG_eu868)
+      probeInFlight = false;
+#endif
+      dashboard.log("WARN", "Transmission canceled");
       layoutState = LayoutState::Idle;
       if (!userWakeup) gotoSleep = true;
       Serial.println(F("EV_TXCANCELED"));
@@ -440,14 +456,13 @@ void onEvent(ev_t ev)
       /* do not print anything -- it wrecks timing */
       break;
    case EV_JOIN_TXCOMPLETE:
-      loraJoinAttempts++;
-      Serial.printf("EV_JOIN_TXCOMPLETE: no JoinAccept (attempt %u", loraJoinAttempts);
-      if (useBattery)
-         Serial.printf("/%u", LORA_JOIN_MAX_ATTEMPTS);
-      Serial.println(")");
-      // Battery mode: give up for now, handleLoraLoop() sends the board to sleep
-      if (useBattery && loraJoinAttempts >= LORA_JOIN_MAX_ATTEMPTS)
-         loraJoinFailed = true;
+      ++loraJoinAttempts;
+      dashboard.log("WARN", "No JoinAccept, attempt %u", loraJoinAttempts);
+      Serial.printf("EV_JOIN_TXCOMPLETE: no JoinAccept (attempt %u)\n", loraJoinAttempts);
+      displayRefresh = true;
+#if !defined(CFG_eu868)
+      if (useBattery && loraJoinAttempts >= 6) loraJoinFailed = true;
+#endif
       break;
    default:
       Serial.print(F("Unknown event: "));
@@ -464,7 +479,12 @@ bool do_send(LoraMessage &message)
       Serial.printf("Readings exceed LMIC buffer (%d bytes)\n", message.getLength());
       return false;
    }
-   const auto result = LMIC_setTxData2(1, message.getBytes(), message.getLength(), 0);
+#if defined(CFG_eu868)
+   const bool confirmed = linkHealth.due(esp_clk_rtc_time());
+#else
+   const bool confirmed = false;
+#endif
+   const auto result = LMIC_setTxData2(1, message.getBytes(), message.getLength(), confirmed);
    if (result != LMIC_ERROR_SUCCESS)
       Serial.printf("Readings not queued (LMIC error %d)\n", (int)result);
    return result == LMIC_ERROR_SUCCESS;
@@ -543,44 +563,33 @@ void LoraWANPrintLMICOpmode(void)
    }
 }
 
-void saveLMICToRTC(int deepsleep_sec)
+void saveLMICToRTC()
 {
-   Serial.println(F("Save LMIC to RTC"));
    RTC_LMIC = LMIC;
-
-   // ESP32 can't track millis during DeepSleep and no option to advanced millis after DeepSleep.
-   // Therefore reset DutyCyles
-
-   unsigned long now = millis();
-
-   // EU Like Bands
-#if defined(CFG_eu868)
-   Serial.println(F("Reset CFG_LMIC_EU_like band avail"));
-   for (int i = 0; i < MAX_BANDS; i++)
-   {
-      ostime_t correctedAvail = RTC_LMIC.bands[i].avail - ((now / 1000.0 + deepsleep_sec) * OSTICKS_PER_SEC);
-      if (correctedAvail < 0)
-      {
-         correctedAvail = 0;
-      }
-      RTC_LMIC.bands[i].avail = correctedAvail;
-   }
-
-   RTC_LMIC.globalDutyAvail = RTC_LMIC.globalDutyAvail - ((now / 1000.0 + deepsleep_sec) * OSTICKS_PER_SEC);
-   if (RTC_LMIC.globalDutyAvail < 0)
-   {
-      RTC_LMIC.globalDutyAvail = 0;
-   }
-#else
-   Serial.println(F("No DutyCycle recalculation function!"));
-#endif
+   savedTicks = os_getTime();
+   savedRtcUs = esp_clk_rtc_time();
 }
 
 void loadLMICFromRTC()
 {
-   Serial.println(F("Load LMIC from RTC"));
+   // Restore only an idle snapshot. RTC time includes early button wakes and
+   // boot time and does not change when the external clock sets wall time.
    LMIC = RTC_LMIC;
+   const uint64_t current = esp_clk_rtc_time();
+   const uint64_t elapsed = current >= savedRtcUs ? current - savedRtcUs : 0;
+   const uint64_t ticks = elapsed / US_PER_OSTICK;
+   const ostime_t now = os_getTime();
+#if defined(CFG_eu868)
+   for (auto &band : LMIC.bands)
+      band.avail = LoraPower::rebase(band.avail, savedTicks, now, ticks);
+#endif
+   LMIC.globalDutyAvail = LoraPower::rebase(LMIC.globalDutyAvail, savedTicks, now, ticks);
 }
+
+#if defined(CFG_au915)
+// The negotiated dwell limit and MaxEIRP belong to this session only.
+static RTC_DATA_ATTR u1_t rtcAuTxParam = 0xFF;
+#endif
 
 // Function to store LMIC configuration to RTC Memory
 void saveLORA_State(void)
@@ -600,6 +609,9 @@ void saveLORA_State(void)
    RTC_LORAWAN_adrAckReq = LMIC.adrAckReq;
    RTC_LORAWAN_rx1DrOffset = LMIC.rx1DrOffset;
    RTC_LORAWAN_rxDelay = LMIC.rxDelay;
+#if defined(CFG_au915)
+   rtcAuTxParam = LMIC.txParam;
+#endif
 
 #if (CFG_eu868)
    memcpy(RTC_LORAWAN_channelFreq, LMIC.channelFreq, MAX_CHANNELS * sizeof(u4_t));
@@ -619,6 +631,9 @@ void loadLORA_State()
 
    LMIC_setSession(RTC_LORAWAN_netid, RTC_LORAWAN_devaddr, RTC_LORAWAN_nwkKey, RTC_LORAWAN_artKey);
    LMIC_setSeqnoUp(RTC_LORAWAN_seqnoUp);
+#if defined(CFG_au915)
+   LMIC.txParam = rtcAuTxParam;
+#endif
    LMIC_setDrTxpow(RTC_LORAWAN_datarate, RTC_LORAWAN_adrTxPow);
    LMIC.seqnoDn = RTC_LORAWAN_seqnoDn;
    LMIC.dnConf = RTC_LORAWAN_dnConf;
@@ -635,6 +650,5 @@ void loadLORA_State()
    memcpy(LMIC.channelDrMap, RTC_LORAWAN_channelDrMap, MAX_CHANNELS * sizeof(u2_t));
    LMIC.channelMap = RTC_LORAWAN_channelMap;
 #endif
-   delay(200);
    Serial.println("LMIC configuration reloaded from RTC Memory.");
 }

@@ -182,7 +182,8 @@ void initBoard()
    pinMode(SW_3V3, OUTPUT);
    pinMode(SW_5V, OUTPUT);
 
-   delay(1000); // for debugging in screen
+   if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_TIMER)
+      delay(1000); // USB console on interactive boots
 
    // Serial.setTxTimeoutMs(5); // set USB CDC Time TX // not relevant anymore ?!?
    Serial.begin(115200); // start Serial for debuging
@@ -204,9 +205,8 @@ void initBoard()
    Serial.println("\nBoot number: " + String(bootCount));
    Serial.printf("LoRa has joined: %s\n", loraJoined ? "true" : "false");
 
-   if (bootCount == 1 || (bootCount % 720) == 0) // new join once every 24h
-      freshBoot = true;
-   if (bootCount > 60480) // bootCount resets every 84 days
+   // Session lifetime is independent of the number of sensor readings.
+   if (bootCount > 60480)
       bootCount = 0;
 
    upButton.begin();
@@ -222,7 +222,6 @@ void initBoard()
 
    initVoltsArray();
 
-   digitalWrite(SW_3V3, HIGH);
    digitalWrite(LORA_CS, HIGH);
 
    Wire.setPins(I2C_SDA, I2C_SCL);

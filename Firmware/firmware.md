@@ -4,4 +4,7 @@ Firmware updates can be uploaded to the board over WiFi.
 2. In the Config Portal, open Board Setup and choose Upload Firmware.
 3. Upload the file for your region: EU_868, US_CAN_915, AUS_915, ASIA_923, JP_923, KR_920 or IND_866. The wrong region's file stops LoRa from working.
 
-After uploading, enter the board credentials (Kit ID, API Key) and, for LoRa, the LoRa credentials (DevEUI, AppEUI, AppKey) again in Board Setup.
+These binaries contain generic credentials. An update uses the kit identity
+stored in Board Setup. Verify the Kit ID, API key and LoRa credentials after
+updating, especially if the board previously belonged to another kit.
+On a blank board, enter the credentials before uploading measurements.

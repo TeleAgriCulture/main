@@ -23,8 +23,7 @@
 
 #include <init_Board.h>
 
-#define LAYOUT_LORA_MARKER 0x4D
-#define LAYOUT_LORA_HEADER 3 // marker, version major, minor
+#include "layout_payload.h"
 #define LAYOUT_MAX_ENTRIES (I2C_NUM + ADC_NUM + ONEWIRE_NUM + I2C_5V_NUM + EXTRA_NUM)
 
 #define LAYOUT_CLOCK_SET_AFTER 1704067200L // 2024-01-01: earlier means clock not set
@@ -36,12 +35,6 @@ enum PortConnector : uint8_t
     PORT_ONE_WIRE = 1,
     PORT_I2C_5V = 2,
     PORT_EXTRA = 3
-};
-
-struct LayoutEntry
-{
-    uint8_t id;
-    uint8_t port;
 };
 
 // Kept through deep sleep. Zero after power-on, so the layout goes out first.
@@ -277,20 +270,5 @@ size_t loraLayoutIfDue(uint8_t *buffer, size_t capacity, uint32_t &hash)
 
     if (!(layoutChanged(hash) || layoutDayElapsed()))
         return 0;
-    if (capacity < LAYOUT_LORA_HEADER + 2 * n)
-        return 0;
-
-    unsigned major = 0, minor = 0; // TAC_VERSION is "major.minor", e.g. "2.00"
-    sscanf(TAC_VERSION, "%u.%u", &major, &minor);
-
-    size_t length = 0;
-    buffer[length++] = LAYOUT_LORA_MARKER;
-    buffer[length++] = (uint8_t)major;
-    buffer[length++] = (uint8_t)minor;
-    for (size_t i = 0; i < n; i++)
-    {
-        buffer[length++] = entries[i].id;
-        buffer[length++] = entries[i].port;
-    }
-    return length;
+    return encodeLayout(buffer, capacity, entries, n, TAC_VERSION);
 }

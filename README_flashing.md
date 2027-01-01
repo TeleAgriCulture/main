@@ -124,40 +124,22 @@ python flash_board.py 1014 --port COM7                   # Windows
 
 ---
 
-## 3. ⚠️ Re-flashing a board with a DIFFERENT Kit ID — you MUST erase first
+## 3. Changing a Kit ID
 
-This is the easiest mistake to make, so read it carefully.
+With this firmware, `flash_board.py 1050` assigns the board to kit 1050.
+If the stored ID differs, the first boot replaces the Board ID, API key and all
+three OTAA values together in `/board_config.json`. WiFi, sensors, calibration,
+and other settings are kept. A personalized build fixes the ID in the portal.
+To assign a different ID, run the script again with that ID.
 
-The board keeps its settings (boardID, API key, WiFi network, sensor config,
-calibration) in flash — in the **SPIFFS** filesystem (`/board_config.json`,
-`/connectors.json`, `/board_cal.json`) and in **NVS** (WiFi credentials). A normal
-upload replaces **only the program**, and leaves those partitions untouched.
+Same-ID updates keep saved keys. If an old configuration already pairs the right ID
+with another kit's keys, correct the keys in Setup or perform a factory reset.
+Use `python flash_board.py 1050 --erase` for a factory reset, including WiFi,
+calibration and connector assignments. Earlier firmware may require this for ID changes.
 
-At every boot the firmware **loads the stored config and overwrites the
-compiled-in values** — including the boardID. So:
-
-> If you flash a configured board with a new Kit ID **without erasing**, the old
-> stored boardID/API key/WiFi win at runtime. The board keeps its **previous
-> identity** and the new ID silently does nothing.
-
-To actually switch a board to a new ID, wipe the stored config with `--erase`:
-
-```bash
-python flash_board.py 1050 --erase
-```
-
-`--erase` runs a full chip erase before flashing, so SPIFFS **and** the saved WiFi
-network are cleared and the new Kit ID truly takes effect. On the next boot the
-board has no stored config, so it reopens the WiFi/sensor **config portal** for
-fresh setup.
-
-| Situation | Command |
-|-----------|---------|
-| First-time flash of a blank board | `python flash_board.py 1014` |
-| Re-flash same board, **same** ID (firmware update) | `python flash_board.py 1014` |
-| Re-flash a board with a **different** ID | `python flash_board.py 1050 --erase` |
-
-> Equivalent manual erase if you prefer: `pio run -e EU -t erase` then flash.
+Generic release builds and manually filled headers use saved settings when present.
+To change IDs in their portal, supply the new API key and both new LoRa keys.
+For WiFi only, set DevEUI and AppKey to all zeros. The AppEUI may be shared.
 
 ---
 

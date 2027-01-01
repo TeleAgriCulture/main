@@ -234,20 +234,24 @@ void mainPage()
       tft->setTextColor(ST7735_ORANGE);
       tft->print(upload);
 
-      if (loraJoinFailed)
+      tft->setCursor(5, 115);
+      if (loraJoined)
+      {
+         tft->setTextColor(ST7735_GREEN);
+         tft->print("GW joined");
+      }
+#if defined(CFG_eu868)
+      else if (!loraJoinFailed)
+      {
+         tft->setTextColor(ST7735_ORANGE);
+         tft->print(joinFailures ? "RETRY SF" : "JOIN SF");
+         tft->print(12 - LMIC.datarate);
+      }
+#endif
+      else if (loraJoinFailed)
       {
          tft->setTextColor(ST7735_RED);
-         tft->setCursor(5, 115);
          tft->print("JOIN FAILED");
-      }
-      else
-      {
-         if (loraJoined)
-         {
-            tft->setTextColor(ST7735_GREEN);
-            tft->setCursor(5, 115);
-            tft->print("GW joined");
-         }
       }
    }
 
