@@ -282,6 +282,9 @@ void otaUpdateIfOffered()
    }
 
    setAttempt(offer.version, "rolled_back"); // reported if the old firmware boots again
+   if (configPortal_run)
+      return; // opened during the download, it restarts the board when it closes
+
    Serial.printf("Firmware %s installed, restarting\n", offer.version);
    delay(500);
    ESP.restart();
