@@ -75,6 +75,7 @@
 #include <lora_power.h>
 #include <link_health.h>
 #include <esp_private/esp_clk.h>
+#include <ota_update.h>
 
 #define LOG_TAG "MAIN"     // must be before debug_functions.h include
 #include <debug_functions.h>
@@ -188,6 +189,8 @@ void setup()
    load_Connectors(); // Connectors lookup table
    load_Config();     // load config Data
    load_Cal();        // load calibration data
+
+   otaBoot(); // new firmware on trial, or the last update failed
 
    // Reset reason helps to tell a brownout (weak battery) from a crash
    const esp_reset_reason_t resetReason = esp_reset_reason();
@@ -624,11 +627,15 @@ int wifi_sendData(void)
    https.addHeader("X-Firmware", TAC_VERSION " " TAC_REGION);
    LOGI("X-Firmware: %s", TAC_VERSION " " TAC_REGION);
 
+   if (otaResult().length())
+      https.addHeader("X-Firmware-Result", otaResult());
+
    https.setTimeout(5000);
 
-   // The site answers `X-Layout: wanted` when it holds no layout for this kit.
-   const char *replyHeaders[] = {"X-Layout"};
-   https.collectHeaders(replyHeaders, 1);
+   // The site answers `X-Layout: wanted` when it holds no layout for this kit,
+   // and `X-Firmware-Update` when someone asked for an update.
+   const char *replyHeaders[] = {"X-Layout", "X-Firmware-Update"};
+   https.collectHeaders(replyHeaders, 2);
 
    const int httpCode = https.POST((uint8_t *)output.c_str(), output.length());
    if (httpCode <= 0)
@@ -639,7 +646,8 @@ int wifi_sendData(void)
    }
 
    LOGI("HTTP %d", httpCode);
-   if (httpCode >= 200 && httpCode < 300)
+   const bool sent = httpCode >= 200 && httpCode < 300;
+   if (sent)
    {
       if (layoutSent != 0)
          markLayoutSent(layoutSent);
@@ -648,6 +656,7 @@ int wifi_sendData(void)
          LOGI("layout: the site asked for it, sending with the next upload");
          rtcLayoutWanted = true;
       }
+      otaSetOffer(https.header("X-Firmware-Update"));
    }
    https.end();
    return httpCode;
@@ -1503,7 +1512,18 @@ void handleWiFiLoop()
    {
       sampleForDashboard(); // Read sensor data
       delay(1000);
-      dashboard.post(wifi_sendData());
+      const int code = wifi_sendData();
+      dashboard.post(code);
+      if (code >= 200 && code < 300) // errors are 0, negative or an HTTP status
+         otaUploaded();
+      else if (otaOnTrial())
+      {
+         delay(15000); // new firmware tries again, sleeping would bring the old one back
+         return;
+      }
+
+      if (!configPortal_run)
+         otaUpdateIfOffered();
 
       sendDataWifi = false;
 

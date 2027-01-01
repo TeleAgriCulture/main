@@ -317,6 +317,15 @@ TeleAgriCulture board sends it with every upload from firmware 2.00 on. LoRaWAN
 boards report their version in the layout uplink instead (the firmware's
 [README](../README.md#keys-and-sockets)).
 
+**Firmware updates.** When someone asked for an update on the kit's page, the
+`204` reply carries `X-Firmware-Update: <version> <file> <sha256>`, for example
+`X-Firmware-Update: 2.02 firmware_EU_868_v2_02.bin 9f86d0…`. Only boards that
+send `X-Firmware` with 2.01 or later get it. The board downloads that file from
+this repository's release `v<version>`. If the update fails, the next upload
+carries `X-Firmware-Result: <version> <reason>`, which ends the request. The
+reasons are `battery`, `config`, `download`, `checksum`, `install`,
+`interrupted`, `rolled_back` and `no_upload`.
+
 | Status | Meaning |
 | --- | --- |
 | `204 No Content` | The readings were received. |
