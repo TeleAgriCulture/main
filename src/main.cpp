@@ -1452,7 +1452,7 @@ void handleLoraLoop()
    }
 
    // Never snapshot the LMIC scheduler while a transaction is queued.
-   if ((useBattery || !useDisplay) && gotoSleep && !sendDataLoRa &&
+   if (useBattery && gotoSleep && !sendDataLoRa &&
        layoutState == LayoutState::Idle && LMIC_queryTxReady() &&
        !os_queryTimeCriticalJobs(ms2osticks(100)))
    {
@@ -1567,7 +1567,7 @@ void handleWiFiLoop()
    }
    if (!saveDataSDCard)
    {
-      if (!configPortal_run && ((useBattery && gotoSleep) || (!useDisplay)))
+      if (!configPortal_run && useBattery && (gotoSleep || !useDisplay))
       {
          // Stop WiFi before sleep
          wifiManager.disconnect();
@@ -1657,7 +1657,7 @@ void handleSDLoop()
       renderPage(currentPage); // Render the current page on the display
    }
 
-   if (!configPortal_run && ((useBattery && gotoSleep) || (!useDisplay)))
+   if (!configPortal_run && useBattery && (gotoSleep || !useDisplay))
    {
       // Stop WiFi before sleep
       wifiManager.disconnect();
