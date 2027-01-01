@@ -407,8 +407,10 @@ static bool storeConfig(const JsonDocument &doc)
    if (!file) return false;
    const size_t expected = measureJson(doc);
    const size_t written = serializeJson(doc, file);
-   file.flush();
-   const bool complete = written == expected && file.size() == expected;
+   file.close();
+   // Check after closing: the size of an open file can miss the last bytes
+   file = SPIFFS.open(tmp, "r");
+   const bool complete = file && written == expected && file.size() == expected;
    file.close();
    if (!complete) return false;
    const char *path = "/board_config.json";
