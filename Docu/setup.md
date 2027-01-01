@@ -7,7 +7,7 @@ First connect Power (via USB or Solar Board)
 Switch board into Config Mode (new boards start into config mode)
 
 - to enter the Config Mode later (with open Config Portal):
-- - press BOOT BUTTON > 5 sec or 
+- - press BOOT BUTTON > 5 sec (from deep sleep keep holding until the display shows *Config MODE*) or 
 - - Double Reset the board (reset, 1, 2, 3, reset again)
 
 <img src="pictures/board_config.jpg" alt="Board Config Mode" width="400" height="400">

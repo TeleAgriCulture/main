@@ -884,7 +884,7 @@ void setupSDCardIfNeeded()
 
 void setupWebpageIfNeeded()
 {
-   if (!webpage || forceConfig)
+   if (!webpage || forceConfig || configPortal_run)
       return;
 
    WiFi.mode(WIFI_AP_STA);
@@ -1424,6 +1424,7 @@ void handleLoraLoop()
 
 void enterDeepSleep(uint64_t sleep_us)
 {
+   if (configPortal_run) return; // long press during this loop pass: keep the portal alive
    if (drd->waitingForDRD()) drd->stop();
    esp_sleep_enable_ext1_wakeup(BUTTON_PIN_BITMASK, ESP_EXT1_WAKEUP_ALL_LOW);
    esp_sleep_enable_timer_wakeup(sleep_us);
@@ -1488,6 +1489,14 @@ const char *resetReasonStr(esp_reset_reason_t reason)
    }
 }
 
+// Wake 15 s before the full hour. If that moment has passed, use the next hour.
+static uint64_t sleepToNextHourUs()
+{
+   int seconds = seconds_to_next_hour() - 15;
+   if (seconds <= 0) seconds += 3600;
+   return (uint64_t)seconds * uS_TO_S_FACTOR;
+}
+
 void handleWiFiLoop()
 {
    if (sendDataWifi)
@@ -1507,7 +1516,7 @@ void handleWiFiLoop()
    }
    if (!saveDataSDCard)
    {
-      if ((useBattery && gotoSleep) || (!useDisplay))
+      if (!configPortal_run && ((useBattery && gotoSleep) || (!useDisplay)))
       {
          // Stop WiFi before sleep
          wifiManager.disconnect();
@@ -1516,7 +1525,7 @@ void handleWiFiLoop()
          esp_sleep_enable_ext1_wakeup(BUTTON_PIN_BITMASK, ESP_EXT1_WAKEUP_ALL_LOW);
          if (upload_interval == 60)
          {
-            esp_sleep_enable_timer_wakeup((seconds_to_next_hour() - 15) * uS_TO_S_FACTOR);
+            esp_sleep_enable_timer_wakeup(sleepToNextHourUs());
             Serial.println("Setup ESP32 to sleep for " + String(seconds_to_next_hour() / 60) + " Minutes");
          }
          else
@@ -1597,7 +1606,7 @@ void handleSDLoop()
       renderPage(currentPage); // Render the current page on the display
    }
 
-   if ((useBattery && gotoSleep) || (!useDisplay))
+   if (!configPortal_run && ((useBattery && gotoSleep) || (!useDisplay)))
    {
       // Stop WiFi before sleep
       wifiManager.disconnect();
@@ -1606,7 +1615,7 @@ void handleSDLoop()
       esp_sleep_enable_ext1_wakeup(BUTTON_PIN_BITMASK, ESP_EXT1_WAKEUP_ALL_LOW);
       if (upload_interval == 60)
       {
-         esp_sleep_enable_timer_wakeup((seconds_to_next_hour() - 15) * uS_TO_S_FACTOR);
+         esp_sleep_enable_timer_wakeup(sleepToNextHourUs());
          Serial.println("Setup ESP32 to sleep for " + String(seconds_to_next_hour() / 60) + " Minutes");
       }
       else

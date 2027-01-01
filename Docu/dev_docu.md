@@ -266,7 +266,7 @@ _Grouped overview. For the canonical, up-to-date list see [README.md – Impleme
 
 #### Wake Sources
 - **Timer Wake**: Configurable intervals (15, 30, 60 minutes)
-- **GPIO Wake**: Button press via `ESP_EXT1_WAKEUP_ANY_LOW`
+- **GPIO Wake**: Button press via `ESP_EXT1_WAKEUP_ALL_LOW` (BOOT button, GPIO 0)
 - **External Interrupts**: Sensor-driven wake events
 - **RTC Alarm**: Scheduled wake for time-critical operations
 
@@ -305,8 +305,8 @@ _Grouped overview. For the canonical, up-to-date list see [README.md – Impleme
 - **Time**: Real-time clock display with timezone support
 
 ### Physical Controls
-- **Up Button**: Page navigation up, long-press config trigger
-- **Down Button**: Page navigation down, wake from sleep
+- **Up Button** (BOOT): Page navigation up, long-press config trigger, wake from sleep
+- **Down Button**: Page navigation down
 - **Debouncing**: Hardware-level debounce with software confirmation
 - **Task-Based**: Dedicated FreeRTOS task for long-press detection (>4s)
 

@@ -30,7 +30,7 @@ _(Older firmware used static names shared by all boards: `TeleAgriCulture Board`
 
 ### Config Portal
 
-Opens automatically on first boot, after a **double-reset**, or by holding the BOOT button for > 5 s.
+Opens automatically on first boot, after a **double-reset**, or by holding the BOOT button for > 5 s (longer from deep sleep, because the board boots first).
 
 1. Connect your phone or laptop to `TAC_config_XXXX` / `enter123`
 2. A captive portal opens automatically (or navigate to `http://192.168.4.1`)

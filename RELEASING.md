@@ -13,7 +13,8 @@ Every build that goes to boards gets a new version number, even a small fix.
 and the site compares the parts as numbers.
 
 Release v2.0 retains firmware version 2.00 and filenames ending in `_v2_00.bin`.
-The earlier tag v2.00 points to an older build. Keep both tags immutable.
+The earlier tag v2.00 points to an older build. Release v2.0 was replaced once, on
+2027-01-01, with a fixed build of the same version. Keep both tags immutable from now on.
 
 ## Steps
 

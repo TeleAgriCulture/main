@@ -104,7 +104,8 @@ sensors/actuators. A step-by-step guide with pictures is
 
 ### Configuration Mode
 To open the Config Portal again after setup, use either method:
-1. **Long press:** hold the **BOOT BUTTON** for more than 5 seconds.
+1. **Long press:** hold the **BOOT BUTTON** for more than 5 seconds. If the board is in deep
+   sleep, it has to boot first: keep holding until the display shows *Config MODE*.
 2. **Double reset:** reset the board, wait ~1 second, then reset again.
 
 ### Serial Monitor
