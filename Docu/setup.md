@@ -35,10 +35,13 @@ Now you can change your board settings (WiFi Network, Upload, Sensors, Timezone.
 If you use the Update Option:
 
 >find the current compiled firmware for OTA upload (Board Setup on the Config Portal) here:
->[current Firmware](../Firmware) (current version 2.00)
+>[current Firmware](../Firmware) (current version 2.01)
 >
 >**If you are using LORA please choose the right Firmware for your location / lora module**
 >and you have to enter your credentials for LoRa on the Config Portal
+
+From firmware 2.01, a board that uploads over WiFi can also update itself: press *Update* on
+the kit's page when a newer version is out. See [Firmware & OTA Updates](../README.md#firmware--ota-updates).
 
 ## Connect your board to kits.teleagriculture.org
 
