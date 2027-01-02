@@ -325,6 +325,7 @@ Each `_TAC` library encapsulates a specific subsystem for maintainability:
 | `osc_TAC` | OSC message build/send over UDP | Live streaming, server discovery |
 | `lora_TAC` | LMIC setup, join management, session persistence | Regional support, duty cycle management |
 | `storage_TAC` | SD write helpers, file management | CSV/JSON logging, file rotation |
+| `ota_TAC` | Firmware updates from the kits site (WiFi) | Offer check, SHA-256, rollback |
 | `time_TAC` | NTP + RTC bridge, timezone handling | Multi-source time sync, DST support |
 | `UI_TAC` | Page renderer, navigation, power management | Multi-page system, PWM backlight |
 | `WiFiManagerTz` | Captive portal with enhanced UI | Custom HTML forms, timezone selection |
@@ -454,7 +455,7 @@ The loop() function processes:
 ### Build-Time Configuration Flags (platformio.ini)
 | Flag | Purpose | Default | Options |
 |------|---------|---------|---------|
-| `TAC_VERSION` | Firmware version string | `"2.00"` | String |
+| `TAC_VERSION` | Firmware version string | `"2.01"` | String |
 | `TAC_REGION` | LoRa region code, sent in the `X-Firmware` header | set per region env | `EU`, `US`, `AU`, `AS`, `JP`, `KR`, `IN` |
 | `TAC_LOG_LEVEL` | Debug verbosity for TAC libraries | `3` | 0-5 |
 | `DEBUG_PRINT` | Master debug output control | `false` | true/false |

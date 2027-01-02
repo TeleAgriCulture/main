@@ -165,15 +165,23 @@ SPI SD-card module that runs at **3.3 V** (this one works well:
 
 Pre-compiled firmware for **over-the-air (OTA) updates** — uploaded via *Board Setup*
 on the Config Portal — lives in the [`Firmware/`](Firmware) folder
-([release v2.0](https://github.com/TeleAgriCulture/main/releases/tag/v2.0), firmware **2.00**).
+([release v2.01](https://github.com/TeleAgriCulture/main/releases/tag/v2.01), firmware **2.01**).
 
-Boards running an earlier 2.00 build may need a manual update because the
-reported version is unchanged. See [the local dashboard](Docu/Local-dashboard.md),
+See [the local dashboard](Docu/Local-dashboard.md),
 [LoRa battery operation](Docu/LoRa-battery.md) and [local tests](tests/README.md).
 
 > **If you use LoRa, pick the firmware that matches your region / LoRa module.**
 > Each region has its own binary (`firmware_<region>_v<version>.bin`), because the
 > LoRaWAN frequency band is compiled in.
+
+**Updates from the kits site.** From 2.01, a board that uploads over WiFi can update
+itself. Press *Update* on the kit's page: at its next upload the board downloads the
+release from GitHub, checks its SHA-256 and restarts. The new firmware has to upload once
+within 10 minutes to stay. If it can't, the board goes back to the old one and the kit's
+page says why.
+
+- Settings, keys and sockets are kept. On battery, it only updates above 3.5 V.
+- LoRa and LIVE boards, and boards older than 2.01, are updated on the Config Portal or by USB.
 
 ---
 

@@ -54,6 +54,9 @@ void handleDashboard(uint32_t nextMs, bool ready, int32_t retryMs, const char *r
 #if defined(CFG_eu868)
       const uint64_t rtc = esp_clk_rtc_time();
       r["rejoins"] = linkHealth.rejoins;
+#if defined(TAC_TEST_EU_JOIN_16DBM)
+      r["joinTest"] = 16;
+#endif
       r["misses"] = linkHealth.misses;
       r["adr"] = bool(LMIC.adrEnabled);
       if (loraJoined) {

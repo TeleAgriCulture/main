@@ -591,6 +591,12 @@ void loadLMICFromRTC()
 static RTC_DATA_ATTR u1_t rtcAuTxParam = 0xFF;
 #endif
 
+#if CFG_LMIC_US_like
+// The network's channel mask. LMIC_setSession() enables all 72 channels again.
+static RTC_DATA_ATTR u2_t rtcChannelMap[sizeof(LMIC.channelMap) / sizeof(u2_t)] = {};
+static RTC_DATA_ATTR u2_t rtcActive125 = 0, rtcActive500 = 0;
+#endif
+
 // Function to store LMIC configuration to RTC Memory
 void saveLORA_State(void)
 {
@@ -612,6 +618,11 @@ void saveLORA_State(void)
 #if defined(CFG_au915)
    rtcAuTxParam = LMIC.txParam;
 #endif
+#if CFG_LMIC_US_like
+   memcpy(rtcChannelMap, LMIC.channelMap, sizeof(rtcChannelMap));
+   rtcActive125 = LMIC.activeChannels125khz;
+   rtcActive500 = LMIC.activeChannels500khz;
+#endif
 
 #if (CFG_eu868)
    memcpy(RTC_LORAWAN_channelFreq, LMIC.channelFreq, MAX_CHANNELS * sizeof(u4_t));
@@ -630,6 +641,14 @@ void loadLORA_State()
    Serial.println(F("Load LMIC State from RTC ..."));
 
    LMIC_setSession(RTC_LORAWAN_netid, RTC_LORAWAN_devaddr, RTC_LORAWAN_nwkKey, RTC_LORAWAN_artKey);
+#if CFG_LMIC_US_like
+   if (rtcActive125 || rtcActive500)
+   {
+      memcpy(LMIC.channelMap, rtcChannelMap, sizeof(rtcChannelMap));
+      LMIC.activeChannels125khz = rtcActive125;
+      LMIC.activeChannels500khz = rtcActive500;
+   }
+#endif
    LMIC_setSeqnoUp(RTC_LORAWAN_seqnoUp);
 #if defined(CFG_au915)
    LMIC.txParam = rtcAuTxParam;

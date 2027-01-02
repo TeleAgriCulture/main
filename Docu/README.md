@@ -90,6 +90,8 @@ In the main loop, the program reads sensor data, updates the display UI and send
 Battery protection (battery mode only):
 - **LoRa join fails:** EU868 increases the retry interval on both power sources. Only battery nodes sleep between attempts. Other regions keep their LMIC join sequence. See [LoRa battery operation and test plan](LoRa-battery.md).
 - **Brownout reset:** if the board was reset by a brownout (battery too weak for the LoRa/WiFi current peaks), it deep-sleeps for `BROWNOUT_SLEEP_MIN` (default 60 min) right after boot, so the solar panel can recharge the battery.
+- **WiFi not reachable:** after a timer wake the board tries three times, then sleeps 15, 30, 60, 120 and at most 240 minutes between tries. It opens the Config Portal only after a button wake or a reset. With **Log to SD Card** it keeps the upload interval instead, writes each record and retries WiFi then.
+- **Battery below 3.2 V (LoRa):** the board goes back to sleep before the BOOT button is read, so a long press does not open the Config Portal. Charge the battery first.
 - The reset reason (e.g. `BROWNOUT`, `PANIC`, `POWERON`) is printed to the serial monitor on every boot.
 
 Global vector to store connected Sensor data:

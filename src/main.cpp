@@ -75,6 +75,7 @@
 #include <lora_power.h>
 #include <link_health.h>
 #include <esp_private/esp_clk.h>
+#include <ota_update.h>
 
 #define LOG_TAG "MAIN"     // must be before debug_functions.h include
 #include <debug_functions.h>
@@ -125,6 +126,7 @@ void handleButtonPresses();
 void updateDisplay();
 
 void enterDeepSleep(uint64_t sleep_us);
+static void sleepUntilNextCycle();
 const char *resetReasonStr(esp_reset_reason_t reason);
 
 void handleLoraLoop();
@@ -188,6 +190,8 @@ void setup()
    load_Connectors(); // Connectors lookup table
    load_Config();     // load config Data
    load_Cal();        // load calibration data
+
+   otaBoot(); // new firmware on trial, or the last update failed
 
    // Reset reason helps to tell a brownout (weak battery) from a crash
    const esp_reset_reason_t resetReason = esp_reset_reason();
@@ -307,7 +311,12 @@ void setup()
    if (upload == "LORA")
       setupLoRaIfNeeded();
    else
+   {
       setupSDCardIfNeeded();
+      // Battery: write the record of this wake, millis() never reaches the interval.
+      if (useBattery && saveDataSDCard && (upload == "WIFI" || upload == "NO"))
+         useSDCard = true;
+   }
    setupMQTTIfNeeded();
    setupOSCIfNeeded();
    setupWebpageIfNeeded();
@@ -342,6 +351,7 @@ void loop()
    if (no_upload && !configPortal_run)
    {
       sampleForDashboard(); // Read sensor data
+      sampleReady = true;
       no_upload = false;
 
       if (rtcEnabled == true)
@@ -364,6 +374,8 @@ void loop()
 
    if (useSDCard && upload != "LORA" && !configPortal_run)
       handleSDLoop();
+   else if (upload == "NO" && saveDataSDCard)
+      sleepUntilNextCycle(); // after a button wake
 
    if (upload == "LIVE")
    {
@@ -624,11 +636,15 @@ int wifi_sendData(void)
    https.addHeader("X-Firmware", TAC_VERSION " " TAC_REGION);
    LOGI("X-Firmware: %s", TAC_VERSION " " TAC_REGION);
 
+   if (otaResult().length())
+      https.addHeader("X-Firmware-Result", otaResult());
+
    https.setTimeout(5000);
 
-   // The site answers `X-Layout: wanted` when it holds no layout for this kit.
-   const char *replyHeaders[] = {"X-Layout"};
-   https.collectHeaders(replyHeaders, 1);
+   // The site answers `X-Layout: wanted` when it holds no layout for this kit,
+   // and `X-Firmware-Update` when someone asked for an update.
+   const char *replyHeaders[] = {"X-Layout", "X-Firmware-Update"};
+   https.collectHeaders(replyHeaders, 2);
 
    const int httpCode = https.POST((uint8_t *)output.c_str(), output.length());
    if (httpCode <= 0)
@@ -639,7 +655,8 @@ int wifi_sendData(void)
    }
 
    LOGI("HTTP %d", httpCode);
-   if (httpCode >= 200 && httpCode < 300)
+   const bool sent = httpCode >= 200 && httpCode < 300;
+   if (sent)
    {
       if (layoutSent != 0)
          markLayoutSent(layoutSent);
@@ -648,10 +665,13 @@ int wifi_sendData(void)
          LOGI("layout: the site asked for it, sending with the next upload");
          rtcLayoutWanted = true;
       }
+      otaSetOffer(https.header("X-Firmware-Update"));
    }
    https.end();
    return httpCode;
 }
+
+static RTC_DATA_ATTR uint8_t wifiFailures = 0;
 
 void connectIfWifi()
 {
@@ -670,16 +690,47 @@ void connectIfWifi()
    // set callback that gets called when connecting to previous WiFi fails, and enters Access Point mode
    wifiManager.setAPCallback(configModeCallback);
 
+   // Battery: after a timer wake nobody is there to use the portal. Try briefly,
+   // then sleep. A button wake or a reset still opens it.
+   const bool unattended = useBattery && !userWakeup && esp_reset_reason() == ESP_RST_DEEPSLEEP;
+   if (unattended)
+   {
+      wifiManager.setEnableConfigPortal(false);
+      wifiManager.setConnectRetries(3);
+   }
+
    bool success = wifiManager.autoConnect(boardConfigSSID.c_str(), "enter123");
 
    if (!success)
    {
       Serial.println("Failed to connect");
+      // Firmware on trial has to restart, the bootloader then brings the old one back.
+      if (useBattery && !otaOnTrial())
+      {
+         // After the portal a 1 s sleep replaces the restart: new settings are
+         // loaded and the next try is unattended.
+         uint64_t wait = 1000000ULL;
+         if (unattended)
+         {
+            wait = LoraPower::backoffMinutes(wifiFailures) * LoraPower::minuteUs;
+            if (wifiFailures < 4) ++wifiFailures;
+         }
+         if (!configPortal_run) WiFi.mode(WIFI_OFF);
+         if (unattended && saveDataSDCard && !configPortal_run)
+            handleSDLoop(); // keeps the logging interval and retries WiFi then
+         for (;;)
+         {
+            enterDeepSleep(wait); // returns only while a long press portal is open
+            delay(1000);          // the button task restarts the board afterwards
+         }
+      }
+      while (configPortal_run) delay(1000);
       ESP.restart();
    }
    else
    {
       Serial.println("Connected");
+      wifiFailures = 0;
 
       if (upload == "WIFI")
          sendDataWifi = true;
@@ -1110,7 +1161,7 @@ void updateTimeHandle()
             gotoSleep = true;
          if (upload == "LORA" && userWakeup)
             gotoSleep = true;
-         if (useSDCard)
+         if (useSDCard || (upload == "NO" && saveDataSDCard))
             gotoSleep = true;
       }
    }
@@ -1412,7 +1463,7 @@ void handleLoraLoop()
    }
 
    // Never snapshot the LMIC scheduler while a transaction is queued.
-   if ((useBattery || !useDisplay) && gotoSleep && !sendDataLoRa &&
+   if (useBattery && gotoSleep && !sendDataLoRa &&
        layoutState == LayoutState::Idle && LMIC_queryTxReady() &&
        !os_queryTimeCriticalJobs(ms2osticks(100)))
    {
@@ -1497,13 +1548,38 @@ static uint64_t sleepToNextHourUs()
    return (uint64_t)seconds * uS_TO_S_FACTOR;
 }
 
+// Battery only, for WiFi and SD logging. LoRa has its own schedule.
+static void sleepUntilNextCycle()
+{
+   // Sleeping on trial would bring the old firmware back.
+   if (!useBattery || (!gotoSleep && useDisplay) || configPortal_run || otaOnTrial())
+      return;
+
+   // Stop WiFi before sleep
+   wifiManager.disconnect();
+   WiFi.mode(WIFI_OFF);
+   enterDeepSleep(upload_interval == 60 ? sleepToNextHourUs() : samplePeriodUs());
+}
+
 void handleWiFiLoop()
 {
    if (sendDataWifi)
    {
       sampleForDashboard(); // Read sensor data
+      sampleReady = true;
       delay(1000);
-      dashboard.post(wifi_sendData());
+      const int code = wifi_sendData();
+      dashboard.post(code);
+      if (code >= 200 && code < 300) // errors are 0, negative or an HTTP status
+         otaUploaded();
+      else if (otaOnTrial())
+      {
+         delay(15000); // new firmware tries again, sleeping would bring the old one back
+         return;
+      }
+
+      if (!configPortal_run)
+         otaUpdateIfOffered();
 
       sendDataWifi = false;
 
@@ -1514,160 +1590,40 @@ void handleWiFiLoop()
          renderPage(currentPage); // Render the current page on the display
       }
    }
-   if (!saveDataSDCard)
-   {
-      if (!configPortal_run && ((useBattery && gotoSleep) || (!useDisplay)))
-      {
-         // Stop WiFi before sleep
-         wifiManager.disconnect();
-         WiFi.mode(WIFI_OFF);
-
-         esp_sleep_enable_ext1_wakeup(BUTTON_PIN_BITMASK, ESP_EXT1_WAKEUP_ALL_LOW);
-         if (upload_interval == 60)
-         {
-            esp_sleep_enable_timer_wakeup(sleepToNextHourUs());
-            Serial.println("Setup ESP32 to sleep for " + String(seconds_to_next_hour() / 60) + " Minutes");
-         }
-         else
-         {
-            uint64_t time_interval = (uint64_t)upload_interval * uS_TO_MIN_FACTOR; // 64 bit: 60 min = 3.6e9 us overflows int
-            esp_sleep_enable_timer_wakeup(time_interval);
-            Serial.print("Setup ESP32 to sleep for ");
-            Serial.print(upload_interval);
-            Serial.println(" minutes");
-         }
-
-         // Stop all events
-         blinker.detach();
-
-         // Stop I2C
-         Wire.end();
-
-         if (tft) // tft is nullptr when the display is not in use
-         {
-            tft->fillScreen(ST7735_BLACK);
-            tft->enableSleep(true);
-         }
-         analogWrite(TFT_BL, 0); // turn TFT Backlight off
-
-         // Stop SPI
-         spi_bus_free(SPI2_HOST);
-
-         // Reset Pins
-         gpio_reset_pin((gpio_num_t)SW_3V3);
-         gpio_reset_pin((gpio_num_t)SW_5V);
-         gpio_reset_pin((gpio_num_t)TFT_BL);
-
-         pinMode(SW_3V3, OUTPUT);
-         digitalWrite(SW_3V3, LOW);
-         pinMode(SW_5V, OUTPUT);
-         digitalWrite(SW_5V, LOW);
-         pinMode(TFT_BL, OUTPUT);
-         digitalWrite(TFT_BL, LOW);
-
-         gpio_hold_en((gpio_num_t)SW_3V3);
-         gpio_hold_en((gpio_num_t)SW_5V);
-         gpio_hold_en((gpio_num_t)TFT_BL);
-
-         gpio_deep_sleep_hold_en();
-
-         Serial.end();
-         Serial.flush();
-
-         delay(100);
-
-         esp_deep_sleep_start(); // Enter deep sleep mode
-      }
-   }
+   if (!useSDCard) // otherwise handleSDLoop() writes the record first
+      sleepUntilNextCycle();
 }
 
 void handleSDLoop()
 {
+   useSDCard = false; // one try per cycle, also without a card
    digitalWrite(SW_3V3, HIGH);
    delay(200);
 
-   if (!SD.begin(SPI_CON_CS, *spi))
+   if (SD.begin(SPI_CON_CS, *spi))
+   {
+      if (!sampleReady) // the upload in this cycle already read the sensors
+      {
+         sampleForDashboard();
+         delay(1000);
+      }
+      SD_sendData(); // Send data to SD Card
+
+      setUploadTime();
+
+      if ((!useBattery || !gotoSleep) && useDisplay)
+      {
+         renderPage(currentPage); // Render the current page on the display
+      }
+   }
+   else
    {
       dashboard.sd("Card unavailable");
       Serial.println("Card Mount Failed");
-      return;
    }
+   sampleReady = false;
 
-   sampleForDashboard();
-   delay(1000);
-   SD_sendData(); // Send data to SD Card
-
-   useSDCard = false;
-
-   setUploadTime();
-
-   if ((!useBattery || !gotoSleep) && useDisplay)
-   {
-      renderPage(currentPage); // Render the current page on the display
-   }
-
-   if (!configPortal_run && ((useBattery && gotoSleep) || (!useDisplay)))
-   {
-      // Stop WiFi before sleep
-      wifiManager.disconnect();
-      WiFi.mode(WIFI_OFF);
-
-      esp_sleep_enable_ext1_wakeup(BUTTON_PIN_BITMASK, ESP_EXT1_WAKEUP_ALL_LOW);
-      if (upload_interval == 60)
-      {
-         esp_sleep_enable_timer_wakeup(sleepToNextHourUs());
-         Serial.println("Setup ESP32 to sleep for " + String(seconds_to_next_hour() / 60) + " Minutes");
-      }
-      else
-      {
-         uint64_t time_interval = (uint64_t)upload_interval * uS_TO_MIN_FACTOR; // 64 bit: 60 min = 3.6e9 us overflows int
-         esp_sleep_enable_timer_wakeup(time_interval);
-         Serial.print("Setup ESP32 to sleep for ");
-         Serial.print(upload_interval);
-         Serial.println(" minutes");
-      }
-
-      // Stop all events
-      blinker.detach();
-
-      // Stop I2C
-      Wire.end();
-
-      if (tft) // tft is nullptr when the display is not in use
-      {
-         tft->fillScreen(ST7735_BLACK);
-         tft->enableSleep(true);
-      }
-      analogWrite(TFT_BL, 0); // turn TFT Backlight off
-
-      // Stop SPI
-      spi_bus_free(SPI2_HOST);
-
-      // Reset Pins
-      gpio_reset_pin((gpio_num_t)SW_3V3);
-      gpio_reset_pin((gpio_num_t)SW_5V);
-      gpio_reset_pin((gpio_num_t)TFT_BL);
-
-      pinMode(SW_3V3, OUTPUT);
-      digitalWrite(SW_3V3, LOW);
-      pinMode(SW_5V, OUTPUT);
-      digitalWrite(SW_5V, LOW);
-      pinMode(TFT_BL, OUTPUT);
-      digitalWrite(TFT_BL, LOW);
-
-      gpio_hold_en((gpio_num_t)SW_3V3);
-      gpio_hold_en((gpio_num_t)SW_5V);
-      gpio_hold_en((gpio_num_t)TFT_BL);
-
-      gpio_deep_sleep_hold_en();
-
-      Serial.end();
-      Serial.flush();
-
-      delay(100);
-
-      esp_deep_sleep_start(); // Enter deep sleep mode
-   }
+   sleepUntilNextCycle();
 }
 
 void handleMQTTLoop()
